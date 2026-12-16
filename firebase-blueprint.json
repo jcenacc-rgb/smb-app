@@ -1,0 +1,302 @@
+{
+  "entities": {
+    "SchoolWorkspace": {
+      "description": "Shared primary school workspace identified by a unique School ID without login",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "displaySchoolCode": { "type": "string" },
+        "schoolName": { "type": "string" },
+        "emisCode": { "type": "string" },
+        "upazilaDistrict": { "type": "string" },
+        "defaultAcademicYear": { "type": "integer" },
+        "lastAutoRolloverYear": { "type": "integer" },
+        "teachersPanelVersion": { "type": "integer" },
+        "adminDeviceId": { "type": "string" },
+        "adminName": { "type": "string" },
+        "teachers": { "type": "array" },
+        "examConfigs": { "type": "array" },
+        "recentMessages": { "type": "array" },
+        "latestAppVersionCode": { "type": "integer" },
+        "latestAppVersionName": { "type": "string" },
+        "appUpdateUrl": { "type": "string" },
+        "appUpdateNotes": { "type": "string" },
+        "unlockedArchiveYears": { "type": "array" },
+        "appVersion": { "type": "string" },
+        "minRequiredAppVersion": { "type": "string" },
+        "updatedByRole": { "type": "string" },
+        "stipendAttendanceThresholdPct": { "type": "integer" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["schoolId", "schoolName", "defaultAcademicYear", "adminDeviceId", "adminName", "createdAt", "updatedAt"]
+    },
+    "StudentRecord": {
+      "description": "Student register entry with fixed core, yearly, photo, dynamic subject/category maps, 3-exam marksheet results, and per-field comments",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "studentNameEn": { "type": "string" },
+        "studentNameBn": { "type": "string" },
+        "fatherNameEn": { "type": "string" },
+        "motherNameEn": { "type": "string" },
+        "dateOfBirth": { "type": "string" },
+        "guardianPhone": { "type": "string" },
+        "address": { "type": "string" },
+        "photoBase64": { "type": "string" },
+        "rollNumber": { "type": "string" },
+        "nextYearRollNumber": { "type": "string" },
+        "classLevel": { "type": "string" },
+        "section": { "type": "string" },
+        "academicYear": { "type": "integer" },
+        "totalSchoolDays": { "type": "integer" },
+        "daysPresent": { "type": "integer" },
+        "promotionStatus": { "type": "string" },
+        "customValues": { "type": "object" },
+        "subjectValues": { "type": "object" },
+        "examResults": { "type": "object" },
+        "sectorNotes": { "type": "object" },
+        "lastUpdatedByName": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["schoolId", "studentNameBn", "rollNumber", "classLevel", "academicYear", "createdAt", "updatedAt"]
+    },
+    "AttendanceLog": {
+      "description": "Class-separated daily attendance sheet used to compute weekly, monthly, and yearly attendance views",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "academicYear": { "type": "integer" },
+        "classLevel": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "monthKey": { "type": "string" },
+        "statuses": { "type": "object" },
+        "markedByName": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["schoolId", "academicYear", "classLevel", "dateKey", "monthKey", "statuses", "createdAt", "updatedAt"]
+    },
+    "PendingChangeRequest": {
+      "description": "Teacher-submitted additions and modifications queued for School Admin confirmation",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "entityType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "submittedByDeviceId": { "type": "string" },
+        "submittedByName": { "type": "string" },
+        "summary": { "type": "string" },
+        "detailsText": { "type": "string" },
+        "payloadJson": { "type": "string" },
+        "status": { "type": "string" },
+        "reviewedByName": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["schoolId", "entityType", "submittedByDeviceId", "submittedByName", "summary", "payloadJson", "status", "createdAt", "updatedAt"]
+    },
+    "GuardianAccount": {
+      "description": "Password-protected guardian account scoped by phone number and gated by Admin approval",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "approvalStatus": { "type": "string" },
+        "verifiedStudentIds": { "type": "array" },
+        "studentPreview": { "type": "string" },
+        "requestedAtMs": { "type": "integer" },
+        "reviewedAtMs": { "type": "integer" },
+        "reviewedByName": { "type": "string" },
+        "passwordResetPending": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["schoolId", "phoneNumber", "passwordHash", "approvalStatus", "createdAt", "updatedAt"]
+    },
+    "PinAccount": {
+      "description": "Isolated bank-style Admin-issued PIN account request and approval metadata per school",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "role": { "type": "string" },
+        "isPrimaryAdmin": { "type": "boolean" },
+        "fullName": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "normalizedDigits": { "type": "string" },
+        "childClass": { "type": "string" },
+        "childRoll": { "type": "string" },
+        "childPreview": { "type": "string" },
+        "verifiedStudentIds": { "type": "array" },
+        "approvalStatus": { "type": "string" },
+        "requestType": { "type": "string" },
+        "pinHash": { "type": "string" },
+        "vaultPinProtected": { "type": "string" },
+        "requestedAtMs": { "type": "integer" },
+        "reviewedAtMs": { "type": "integer" },
+        "issuedAtMs": { "type": "integer" },
+        "issuedByName": { "type": "string" },
+        "sessionVersion": { "type": "integer" },
+        "failedPinAttempts": { "type": "integer" },
+        "pinLockedUntilMs": { "type": "integer" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["schoolId", "role", "approvalStatus", "requestType", "createdAt", "updatedAt"]
+    },
+    "SchoolRoutine": {
+      "description": "Class-by-class customizable weekly smart class routine (Sunday-Thursday)",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "classLevel": { "type": "string" },
+        "shiftLabel": { "type": "string" },
+        "days": { "type": "array" },
+        "updatedByName": { "type": "string" },
+        "appUpdatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["schoolId", "classLevel"]
+    },
+    "LessonPlan": {
+      "description": "Digital NCTB-aligned teacher lesson plan with 3 stages and remedial support",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "classLevel": { "type": "string" },
+        "subjectName": { "type": "string" },
+        "lessonTitle": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "dateText": { "type": "string" },
+        "durationText": { "type": "string" },
+        "learningOutcomes": { "type": "string" },
+        "methodsTechniques": { "type": "string" },
+        "teachingAids": { "type": "string" },
+        "stages": { "type": "array" },
+        "remedialMinutes": { "type": "string" },
+        "remedialNotes": { "type": "string" },
+        "remedialStudentIds": { "type": "array" },
+        "remedialStudentNames": { "type": "array" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["schoolId", "classLevel", "subjectName"]
+    },
+    "SmartNotification": {
+      "description": "Real-time notifications for Admins, Teachers, and Guardians including seen acknowledgements",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "recipientRole": { "type": "string" },
+        "recipientPhone": { "type": "string" },
+        "category": { "type": "string" },
+        "titleBn": { "type": "string" },
+        "titleEn": { "type": "string" },
+        "bodyBn": { "type": "string" },
+        "bodyEn": { "type": "string" },
+        "relatedStudentId": { "type": "string" },
+        "relatedNoticeId": { "type": "string" },
+        "acknowledgedByGuardian": { "type": "boolean" },
+        "acknowledgedByName": { "type": "string" },
+        "acknowledgedAtMs": { "type": "integer" },
+        "createdAtMs": { "type": "integer" },
+        "appUpdatedAtMs": { "type": "integer" }
+      },
+      "required": ["schoolId", "recipientRole"]
+    },
+    "DpeHoliday": {
+      "description": "Official DPE and school holiday calendar entries evaluated in Asia/Dhaka timezone",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "titleBn": { "type": "string" },
+        "titleEn": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "category": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "appVersion": { "type": "string" },
+        "updatedByRole": { "type": "string" }
+      },
+      "required": ["schoolId", "startDate"]
+    },
+    "TeacherLeaveProxy": {
+      "description": "Teacher leave tracking and present-teacher proxy period allocations (Admin/Teacher only)",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "dateIso": { "type": "string" },
+        "absentTeacherName": { "type": "string" },
+        "absentTeacherPhone": { "type": "string" },
+        "leaveType": { "type": "string" },
+        "reason": { "type": "string" },
+        "proxyAssignments": { "type": "object" },
+        "updatedByName": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "appVersion": { "type": "string" },
+        "updatedByRole": { "type": "string" }
+      },
+      "required": ["schoolId", "dateIso", "absentTeacherName"]
+    },
+    "SchoolLifePhoto": {
+      "description": "School life & event gallery photos hosted on Google Drive",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "title": { "type": "string" },
+        "caption": { "type": "string" },
+        "eventDate": { "type": "string" },
+        "driveFileId": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "uploadedByName": { "type": "string" },
+        "createdAtMs": { "type": "integer" },
+        "appVersion": { "type": "string" },
+        "updatedByRole": { "type": "string" }
+      },
+      "required": ["schoolId"]
+    }
+  },
+  "firestore": {
+    "schools/{schoolId}": {
+      "schema": { "$ref": "#/entities/SchoolWorkspace" },
+      "description": "Shared school workspaces accessible by unique schoolId without password/auth"
+    },
+    "schools/{schoolId}/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentRecord" },
+      "description": "Students enrolled in the school"
+    },
+    "schools/{schoolId}/attendanceLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AttendanceLog" },
+      "description": "Class-wise daily attendance records"
+    },
+    "schools/{schoolId}/pendingChanges/{changeId}": {
+      "schema": { "$ref": "#/entities/PendingChangeRequest" },
+      "description": "Pending teacher edits awaiting Admin confirmation"
+    },
+    "schools/{schoolId}/guardianAccounts/{guardianId}": {
+      "schema": { "$ref": "#/entities/GuardianAccount" },
+      "description": "Guardian portal accounts protected by password and Admin approval"
+    },
+    "schools/{schoolId}/pinAccounts/{pinAccountId}": {
+      "schema": { "$ref": "#/entities/PinAccount" },
+      "description": "Isolated Admin-issued PIN accounts and approval queue records"
+    },
+    "schools/{schoolId}/routines/{routineId}": {
+      "schema": { "$ref": "#/entities/SchoolRoutine" },
+      "description": "Class-wise weekly smart class schedules"
+    },
+    "schools/{schoolId}/lessonPlans/{planId}": {
+      "schema": { "$ref": "#/entities/LessonPlan" },
+      "description": "Teacher digital lesson plans"
+    },
+    "schools/{schoolId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/SmartNotification" },
+      "description": "Synchronized real-time notifications and Guardian read acknowledgements"
+    },
+    "schools/{schoolId}/holidayCalendar/{holidayId}": {
+      "schema": { "$ref": "#/entities/DpeHoliday" },
+      "description": "Official DPE and school holidays"
+    },
+    "schools/{schoolId}/teacherLeaves/{leaveId}": {
+      "schema": { "$ref": "#/entities/TeacherLeaveProxy" },
+      "description": "Teacher leave and proxy class schedules"
+    },
+    "schools/{schoolId}/schoolLifePhotos/{photoId}": {
+      "schema": { "$ref": "#/entities/SchoolLifePhoto" },
+      "description": "School Life event gallery photo links"
+    }
+  }
+}

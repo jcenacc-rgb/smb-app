@@ -1,0 +1,596 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_. \\-]+$');
+    }
+
+    function isValidSchoolCode(schoolId) {
+      return schoolId is string && schoolId.size() >= 2 && schoolId.size() <= 32 && schoolId.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOptionalTimestamp(d, field) {
+      return !(field in d) || d[field] == null || d[field] is timestamp || d[field] is string;
+    }
+
+    function matchesPathSchoolId(d, schoolId) {
+      return !('schoolId' in d) || (d.schoolId is string && d.schoolId == schoolId);
+    }
+
+    function isIntOrFloat(v) {
+      return v is int || v is float;
+    }
+
+    // ─────────────────────────── SHARED SCHOOL WORKSPACE (APP + WEB SYNC BY SCHOOL CODE) ───────────────────────────
+
+    function isValidSchoolWorkspace(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             (!('schoolName' in d) || (d.schoolName is string && d.schoolName.size() <= 150)) &&
+             (!('displaySchoolCode' in d) || (d.displaySchoolCode is string && d.displaySchoolCode.size() <= 40)) &&
+             (!('emisCode' in d) || (d.emisCode is string && d.emisCode.size() <= 40)) &&
+             (!('upazilaDistrict' in d) || (d.upazilaDistrict is string && d.upazilaDistrict.size() <= 120)) &&
+             (!('defaultAcademicYear' in d) || isIntOrFloat(d.defaultAcademicYear) || d.defaultAcademicYear is string) &&
+             (!('lastAutoRolloverYear' in d) || isIntOrFloat(d.lastAutoRolloverYear)) &&
+             (!('teachersPanelVersion' in d) || isIntOrFloat(d.teachersPanelVersion)) &&
+             (!('adminDeviceId' in d) || (d.adminDeviceId is string && d.adminDeviceId.size() <= 128)) &&
+             (!('adminName' in d) || (d.adminName is string && d.adminName.size() <= 100)) &&
+             (!('drivePhotoFolderId' in d) || (d.drivePhotoFolderId is string && d.drivePhotoFolderId.size() <= 128)) &&
+             (!('driveOwnerEmail' in d) || (d.driveOwnerEmail is string && d.driveOwnerEmail.size() <= 150)) &&
+             (!('teachers' in d) || (d.teachers is list && d.teachers.size() <= 100)) &&
+             (!('examConfigs' in d) || (d.examConfigs is list && d.examConfigs.size() <= 10)) &&
+             (!('recentMessages' in d) || (d.recentMessages is list && d.recentMessages.size() <= 60)) &&
+             (!('latestAppVersionCode' in d) || isIntOrFloat(d.latestAppVersionCode)) &&
+             (!('latestAppVersionName' in d) || (d.latestAppVersionName is string && d.latestAppVersionName.size() <= 30)) &&
+             (!('appUpdateUrl' in d) || (d.appUpdateUrl is string && d.appUpdateUrl.size() <= 600)) &&
+             (!('appUpdateNotes' in d) || (d.appUpdateNotes is string && d.appUpdateNotes.size() <= 500)) &&
+             (!('unlockedArchiveYears' in d) || (d.unlockedArchiveYears is list && d.unlockedArchiveYears.size() <= 25)) &&
+             (!('whatsappGroupLinks' in d) || (d.whatsappGroupLinks is map && d.whatsappGroupLinks.size() <= 30)) &&
+             (!('appVersion' in d) || (d.appVersion is string && d.appVersion.size() <= 40)) &&
+             (!('minRequiredAppVersion' in d) || (d.minRequiredAppVersion is string && d.minRequiredAppVersion.size() <= 40)) &&
+             (!('updatedByRole' in d) || (d.updatedByRole is string && d.updatedByRole.size() <= 30)) &&
+             (!('stipendAttendanceThresholdPct' in d) || isIntOrFloat(d.stipendAttendanceThresholdPct)) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function hasStudentName(d) {
+      return ('studentNameBn' in d && d.studentNameBn is string && d.studentNameBn.size() >= 1) ||
+             ('studentNameEn' in d && d.studentNameEn is string && d.studentNameEn.size() >= 1) ||
+             ('name' in d && d.name is string && d.name.size() >= 1) ||
+             ('studentName' in d && d.studentName is string && d.studentName.size() >= 1);
+    }
+
+    function isValidSchoolStudent(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             hasStudentName(d) &&
+             (!('studentNameBn' in d) || (d.studentNameBn is string && d.studentNameBn.size() <= 150)) &&
+             (!('studentNameEn' in d) || (d.studentNameEn is string && d.studentNameEn.size() <= 150)) &&
+             (!('fatherNameEn' in d) || (d.fatherNameEn is string && d.fatherNameEn.size() <= 150)) &&
+             (!('motherNameEn' in d) || (d.motherNameEn is string && d.motherNameEn.size() <= 150)) &&
+             (!('dateOfBirth' in d) || (d.dateOfBirth is string && d.dateOfBirth.size() <= 40)) &&
+             (!('guardianPhone' in d) || (d.guardianPhone is string && d.guardianPhone.size() <= 40)) &&
+             (!('address' in d) || (d.address is string && d.address.size() <= 300)) &&
+             (!('photoBase64' in d) || (d.photoBase64 is string && d.photoBase64.size() <= 140000)) &&
+             (!('drivePhotoFileId' in d) || (d.drivePhotoFileId is string && d.drivePhotoFileId.size() <= 128)) &&
+             (!('drivePhotoFolderId' in d) || (d.drivePhotoFolderId is string && d.drivePhotoFolderId.size() <= 128)) &&
+             (!('drivePhotoAccountEmail' in d) || (d.drivePhotoAccountEmail is string && d.drivePhotoAccountEmail.size() <= 150)) &&
+             (!('rollNumber' in d) || ((d.rollNumber is string && d.rollNumber.size() <= 30) || isIntOrFloat(d.rollNumber))) &&
+             (!('nextYearRollNumber' in d) || ((d.nextYearRollNumber is string && d.nextYearRollNumber.size() <= 30) || isIntOrFloat(d.nextYearRollNumber))) &&
+             (!('classLevel' in d) || (d.classLevel is string && d.classLevel.size() >= 1 && d.classLevel.size() <= 50)) &&
+             (!('section' in d) || (d.section is string && d.section.size() <= 30)) &&
+             (!('academicYear' in d) || isIntOrFloat(d.academicYear) || (d.academicYear is string && d.academicYear.size() <= 10)) &&
+             (!('totalSchoolDays' in d) || (isIntOrFloat(d.totalSchoolDays) && d.totalSchoolDays >= 0 && d.totalSchoolDays <= 366)) &&
+             (!('daysPresent' in d) || (isIntOrFloat(d.daysPresent) && d.daysPresent >= 0 && d.daysPresent <= 366)) &&
+             (!('promotionStatus' in d) || (d.promotionStatus is string && d.promotionStatus.size() <= 50)) &&
+             (!('overviewComment' in d) || (d.overviewComment is string && d.overviewComment.size() <= 500)) &&
+             (!('customValues' in d) || (d.customValues is map && d.customValues.size() <= 150)) &&
+             (!('subjectValues' in d) || (d.subjectValues is map && d.subjectValues.size() <= 200)) &&
+             (!('examResults' in d) || (d.examResults is map && d.examResults.size() <= 450)) &&
+             (!('archivedMarks' in d) || (d.archivedMarks is map && d.archivedMarks.size() <= 600)) &&
+             (!('uniqueStudentId' in d) || (d.uniqueStudentId is string && d.uniqueStudentId.size() <= 40)) &&
+             (!('isDeleted' in d) || d.isDeleted is bool) &&
+             (!('deletedAtMs' in d) || isIntOrFloat(d.deletedAtMs)) &&
+             (!('deletedBy' in d) || (d.deletedBy is string && d.deletedBy.size() <= 120)) &&
+             (!('sectorNotes' in d) || (d.sectorNotes is map && d.sectorNotes.size() <= 200)) &&
+             (!('lastUpdatedByName' in d) || (d.lastUpdatedByName is string && d.lastUpdatedByName.size() <= 120)) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function isValidSchoolSubject(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             d.name is string && d.name.size() >= 1 && d.name.size() <= 100 &&
+             (!('gradeScope' in d) || (d.gradeScope is string && d.gradeScope.size() <= 60)) &&
+             (!('fields' in d) || (d.fields is list && d.fields.size() <= 40)) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function isValidSchoolCustomField(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             (!('category' in d) || (d.category is string && d.category.size() <= 80)) &&
+             d.label is string && d.label.size() >= 1 && d.label.size() <= 100 &&
+             (!('fieldType' in d) || d.fieldType in ['TEXT', 'NUMBER', 'YES_NO', 'LEVEL']) &&
+             (!('resetsYearly' in d) || d.resetsYearly is bool) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function isValidAttendanceLog(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             (!('academicYear' in d) || isIntOrFloat(d.academicYear) || (d.academicYear is string && d.academicYear.size() <= 10)) &&
+             d.classLevel is string && d.classLevel.size() >= 1 && d.classLevel.size() <= 50 &&
+             d.dateKey is string && d.dateKey.size() >= 6 && d.dateKey.size() <= 20 &&
+             (!('monthKey' in d) || (d.monthKey is string && d.monthKey.size() <= 15)) &&
+             d.statuses is map && d.statuses.size() <= 3000 &&
+             (!('markedByName' in d) || (d.markedByName is string && d.markedByName.size() <= 120)) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function isValidPendingChange(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             d.entityType is string && d.entityType.size() >= 1 && d.entityType.size() <= 60 &&
+             (!('targetId' in d) || (d.targetId is string && d.targetId.size() <= 120)) &&
+             (!('submittedByDeviceId' in d) || (d.submittedByDeviceId is string && d.submittedByDeviceId.size() <= 128)) &&
+             (!('submittedByName' in d) || (d.submittedByName is string && d.submittedByName.size() <= 120)) &&
+             d.summary is string && d.summary.size() >= 1 && d.summary.size() <= 250 &&
+             (!('detailsText' in d) || (d.detailsText is string && d.detailsText.size() <= 1000)) &&
+             (!('payloadJson' in d) || (d.payloadJson is string && d.payloadJson.size() <= 200000)) &&
+             d.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             (!('reviewedByName' in d) || (d.reviewedByName is string && d.reviewedByName.size() <= 120)) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function isValidSchoolParentNotice(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             (!('audienceType' in d) || (d.audienceType is string && d.audienceType.size() >= 1 && d.audienceType.size() <= 50)) &&
+             (!('targetLabel' in d) || (d.targetLabel is string && d.targetLabel.size() <= 150)) &&
+             (!('targetClass' in d) || (d.targetClass is string && d.targetClass.size() <= 60)) &&
+             (!('targetStudentId' in d) || (d.targetStudentId is string && d.targetStudentId.size() <= 128)) &&
+             (!('targetGuardianPhone' in d) || (d.targetGuardianPhone is string && d.targetGuardianPhone.size() <= 40)) &&
+             (!('targetStudentIds' in d) || (d.targetStudentIds is list && d.targetStudentIds.size() <= 500)) &&
+             (!('targetGuardianPhones' in d) || (d.targetGuardianPhones is list && d.targetGuardianPhones.size() <= 500)) &&
+             (!('recipientCount' in d) || (isIntOrFloat(d.recipientCount) && d.recipientCount >= 0 && d.recipientCount <= 10000)) &&
+             (!('channel' in d) || (d.channel is string && d.channel.size() >= 1 && d.channel.size() <= 40)) &&
+             (!('title' in d) || (d.title is string && d.title.size() <= 150)) &&
+             d.messageBody is string && d.messageBody.size() >= 1 && d.messageBody.size() <= 3000 &&
+             (!('sentByName' in d) || (d.sentByName is string && d.sentByName.size() <= 120)) &&
+             (!('createdAtMs' in d) || isIntOrFloat(d.createdAtMs)) &&
+             (!('expiresAt' in d) || isIntOrFloat(d.expiresAt)) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function isValidSchoolChatMessage(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             (!('roomId' in d) || (d.roomId is string && d.roomId == schoolId)) &&
+             (!('senderUid' in d) || (d.senderUid is string && d.senderUid.size() <= 128)) &&
+             (!('senderName' in d) || (d.senderName is string && d.senderName.size() <= 120)) &&
+             (!('tag' in d) || (d.tag is string && d.tag.size() <= 60)) &&
+             d.text is string && d.text.size() >= 1 && d.text.size() <= 1500 &&
+             (!('editedFlag' in d) || d.editedFlag is bool) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function isValidAppReleaseChunk(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             d.versionCode is int && d.versionCode >= 1 && d.versionCode <= 999999 &&
+             d.versionName is string && d.versionName.size() >= 1 && d.versionName.size() <= 20 &&
+             d.fileName is string && d.fileName.size() >= 1 && d.fileName.size() <= 120 &&
+             d.chunkIndex is int && d.chunkIndex >= 0 && d.chunkIndex <= 300 &&
+             d.totalChunks is int && d.totalChunks >= 1 && d.totalChunks <= 300 &&
+             d.totalSizeBytes is int && d.totalSizeBytes >= 1 && d.totalSizeBytes <= 150000000 &&
+             d.dataBase64 is string && d.dataBase64.size() >= 1 && d.dataBase64.size() <= 800000 &&
+             isValidOptionalTimestamp(d, 'createdAt');
+    }
+
+    function isValidStudentMarkRecord(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             (!('studentDocId' in d) || (d.studentDocId is string && d.studentDocId.size() <= 128)) &&
+             (!('uniqueStudentId' in d) || (d.uniqueStudentId is string && d.uniqueStudentId.size() <= 40)) &&
+             (!('academicYear' in d) || isIntOrFloat(d.academicYear) || (d.academicYear is string && d.academicYear.size() <= 10)) &&
+             (!('marks' in d) || (d.marks is map && d.marks.size() <= 600)) &&
+             (!('updatedByName' in d) || (d.updatedByName is string && d.updatedByName.size() <= 120)) &&
+             (!('updatedAtMs' in d) || isIntOrFloat(d.updatedAtMs)) &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function isValidAuditLog(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             d.actorName is string && d.actorName.size() >= 1 && d.actorName.size() <= 120 &&
+             (!('actorRole' in d) || (d.actorRole is string && d.actorRole.size() <= 20)) &&
+             d.actionType is string && d.actionType.size() >= 1 && d.actionType.size() <= 60 &&
+             (!('targetId' in d) || (d.targetId is string && d.targetId.size() <= 120)) &&
+             d.summary is string && d.summary.size() >= 1 && d.summary.size() <= 300 &&
+             (!('beforePayloadJson' in d) || (d.beforePayloadJson is string && d.beforePayloadJson.size() <= 200000)) &&
+             (!('afterPayloadJson' in d) || (d.afterPayloadJson is string && d.afterPayloadJson.size() <= 200000)) &&
+             (!('undone' in d) || d.undone is bool) &&
+             (!('createdAtMs' in d) || isIntOrFloat(d.createdAtMs)) &&
+             isValidOptionalTimestamp(d, 'createdAt');
+    }
+
+    function isValidSystemSnapshot(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             d.title is string && d.title.size() >= 1 && d.title.size() <= 200 &&
+             (!('createdByName' in d) || (d.createdByName is string && d.createdByName.size() <= 120)) &&
+             (!('payloadJson' in d) || (d.payloadJson is string && d.payloadJson.size() <= 500000)) &&
+             (!('studentCount' in d) || isIntOrFloat(d.studentCount)) &&
+             (!('rolledBack' in d) || d.rolledBack is bool) &&
+             (!('createdAtMs' in d) || isIntOrFloat(d.createdAtMs)) &&
+             isValidOptionalTimestamp(d, 'createdAt');
+    }
+
+    function isValidGuardianAccount(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             (!('phoneNumber' in d) || (d.phoneNumber is string && d.phoneNumber.size() >= 6 && d.phoneNumber.size() <= 30)) &&
+             (!('passwordHash' in d) || (d.passwordHash is string && d.passwordHash.size() >= 32 && d.passwordHash.size() <= 128)) &&
+             (!('approvalStatus' in d) || d.approvalStatus in ['PENDING', 'APPROVED', 'REJECTED']) &&
+             (!('verifiedStudentIds' in d) || (d.verifiedStudentIds is list && d.verifiedStudentIds.size() <= 50)) &&
+             (!('studentPreview' in d) || (d.studentPreview is string && d.studentPreview.size() <= 250)) &&
+             (!('requestedAtMs' in d) || isIntOrFloat(d.requestedAtMs)) &&
+             (!('reviewedAtMs' in d) || isIntOrFloat(d.reviewedAtMs)) &&
+             (!('reviewedByName' in d) || (d.reviewedByName is string && d.reviewedByName.size() <= 120)) &&
+             (!('passwordResetPending' in d) || d.passwordResetPending is bool) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function isValidPinAccount(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             d.role in ['TEACHER', 'GUARDIAN'] &&
+             (!('isPrimaryAdmin' in d) || d.isPrimaryAdmin is bool) &&
+             (!('fullName' in d) || (d.fullName is string && d.fullName.size() <= 120)) &&
+             (!('phoneNumber' in d) || (d.phoneNumber is string && d.phoneNumber.size() <= 30)) &&
+             (!('normalizedDigits' in d) || (d.normalizedDigits is string && d.normalizedDigits.size() <= 24)) &&
+             (!('childClass' in d) || (d.childClass is string && d.childClass.size() <= 50)) &&
+             (!('childRoll' in d) || (d.childRoll is string && d.childRoll.size() <= 30)) &&
+             (!('childPreview' in d) || (d.childPreview is string && d.childPreview.size() <= 250)) &&
+             (!('verifiedStudentIds' in d) || (d.verifiedStudentIds is list && d.verifiedStudentIds.size() <= 50)) &&
+             d.approvalStatus in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             (!('requestType' in d) || d.requestType in ['NEW_ACCOUNT', 'PIN_RESET', 'ADMIN_ISSUED']) &&
+             (!('pinHash' in d) || (d.pinHash is string && d.pinHash.size() <= 128)) &&
+             (!('vaultPinProtected' in d) || (d.vaultPinProtected is string && d.vaultPinProtected.size() <= 128)) &&
+             (!('requestedAtMs' in d) || isIntOrFloat(d.requestedAtMs)) &&
+             (!('reviewedAtMs' in d) || isIntOrFloat(d.reviewedAtMs)) &&
+             (!('issuedAtMs' in d) || isIntOrFloat(d.issuedAtMs)) &&
+             (!('issuedByName' in d) || (d.issuedByName is string && d.issuedByName.size() <= 120)) &&
+             (!('sessionVersion' in d) || isIntOrFloat(d.sessionVersion)) &&
+             (!('failedPinAttempts' in d) || isIntOrFloat(d.failedPinAttempts)) &&
+             (!('pinLockedUntilMs' in d) || isIntOrFloat(d.pinLockedUntilMs)) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function isValidRoutineDoc(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             d.classLevel is string && d.classLevel.size() >= 1 && d.classLevel.size() <= 50 &&
+             (!('shiftLabel' in d) || (d.shiftLabel is string && d.shiftLabel.size() <= 80)) &&
+             (!('days' in d) || (d.days is list && d.days.size() <= 7)) &&
+             (!('updatedByName' in d) || (d.updatedByName is string && d.updatedByName.size() <= 120)) &&
+             (!('appUpdatedAtMs' in d) || isIntOrFloat(d.appUpdatedAtMs)) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function isValidLessonPlanDoc(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             (!('classLevel' in d) || (d.classLevel is string && d.classLevel.size() <= 50)) &&
+             (!('subjectName' in d) || (d.subjectName is string && d.subjectName.size() <= 120)) &&
+             (!('lessonTitle' in d) || (d.lessonTitle is string && d.lessonTitle.size() <= 200)) &&
+             (!('teacherName' in d) || (d.teacherName is string && d.teacherName.size() <= 120)) &&
+             (!('dateText' in d) || (d.dateText is string && d.dateText.size() <= 40)) &&
+             (!('durationText' in d) || (d.durationText is string && d.durationText.size() <= 40)) &&
+             (!('learningOutcomes' in d) || (d.learningOutcomes is string && d.learningOutcomes.size() <= 2000)) &&
+             (!('methodsTechniques' in d) || (d.methodsTechniques is string && d.methodsTechniques.size() <= 1000)) &&
+             (!('teachingAids' in d) || (d.teachingAids is string && d.teachingAids.size() <= 1000)) &&
+             (!('stages' in d) || (d.stages is list && d.stages.size() <= 6)) &&
+             (!('remedialMinutes' in d) || (d.remedialMinutes is string && d.remedialMinutes.size() <= 30)) &&
+             (!('remedialNotes' in d) || (d.remedialNotes is string && d.remedialNotes.size() <= 1500)) &&
+             (!('remedialStudentIds' in d) || (d.remedialStudentIds is list && d.remedialStudentIds.size() <= 100)) &&
+             (!('remedialStudentNames' in d) || (d.remedialStudentNames is list && d.remedialStudentNames.size() <= 100)) &&
+             (!('updatedAtMs' in d) || isIntOrFloat(d.updatedAtMs)) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function isValidNotificationDoc(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             d.recipientRole in ['ADMIN', 'TEACHER', 'GUARDIAN', 'ALL'] &&
+             (!('recipientPhone' in d) || (d.recipientPhone is string && d.recipientPhone.size() <= 40)) &&
+             (!('category' in d) || (d.category is string && d.category.size() <= 60)) &&
+             (!('titleBn' in d) || (d.titleBn is string && d.titleBn.size() <= 200)) &&
+             (!('titleEn' in d) || (d.titleEn is string && d.titleEn.size() <= 200)) &&
+             (!('bodyBn' in d) || (d.bodyBn is string && d.bodyBn.size() <= 1200)) &&
+             (!('bodyEn' in d) || (d.bodyEn is string && d.bodyEn.size() <= 1200)) &&
+             (!('relatedStudentId' in d) || (d.relatedStudentId is string && d.relatedStudentId.size() <= 128)) &&
+             (!('relatedNoticeId' in d) || (d.relatedNoticeId is string && d.relatedNoticeId.size() <= 128)) &&
+             (!('acknowledgedByGuardian' in d) || d.acknowledgedByGuardian is bool) &&
+             (!('acknowledgedByName' in d) || (d.acknowledgedByName is string && d.acknowledgedByName.size() <= 120)) &&
+             (!('acknowledgedAtMs' in d) || isIntOrFloat(d.acknowledgedAtMs)) &&
+             (!('createdAtMs' in d) || isIntOrFloat(d.createdAtMs)) &&
+             (!('appUpdatedAtMs' in d) || isIntOrFloat(d.appUpdatedAtMs)) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function isValidDpeHoliday(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             d.startDate is string && d.startDate.size() >= 6 && d.startDate.size() <= 20 &&
+             (!('endDate' in d) || (d.endDate is string && d.endDate.size() <= 20)) &&
+             (!('titleBn' in d) || (d.titleBn is string && d.titleBn.size() <= 220)) &&
+             (!('titleEn' in d) || (d.titleEn is string && d.titleEn.size() <= 220)) &&
+             (!('category' in d) || (d.category is string && d.category.size() <= 50)) &&
+             (!('createdByName' in d) || (d.createdByName is string && d.createdByName.size() <= 120)) &&
+             (!('updatedAtMs' in d) || isIntOrFloat(d.updatedAtMs)) &&
+             (!('appVersion' in d) || (d.appVersion is string && d.appVersion.size() <= 40)) &&
+             (!('updatedByRole' in d) || (d.updatedByRole is string && d.updatedByRole.size() <= 30)) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function isValidTeacherLeaveProxy(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             d.dateIso is string && d.dateIso.size() >= 6 && d.dateIso.size() <= 20 &&
+             d.absentTeacherName is string && d.absentTeacherName.size() >= 1 && d.absentTeacherName.size() <= 140 &&
+             (!('absentTeacherPhone' in d) || (d.absentTeacherPhone is string && d.absentTeacherPhone.size() <= 40)) &&
+             (!('leaveType' in d) || (d.leaveType is string && d.leaveType.size() <= 40)) &&
+             (!('reason' in d) || (d.reason is string && d.reason.size() <= 400)) &&
+             (!('proxyAssignments' in d) || (d.proxyAssignments is map && d.proxyAssignments.size() <= 60)) &&
+             (!('updatedByName' in d) || (d.updatedByName is string && d.updatedByName.size() <= 120)) &&
+             (!('updatedAtMs' in d) || isIntOrFloat(d.updatedAtMs)) &&
+             (!('appVersion' in d) || (d.appVersion is string && d.appVersion.size() <= 40)) &&
+             (!('updatedByRole' in d) || (d.updatedByRole is string && d.updatedByRole.size() <= 30)) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function isValidSchoolLifePhoto(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             (!('title' in d) || (d.title is string && d.title.size() <= 200)) &&
+             (!('caption' in d) || (d.caption is string && d.caption.size() <= 700)) &&
+             (!('eventDate' in d) || (d.eventDate is string && d.eventDate.size() <= 40)) &&
+             (!('driveFileId' in d) || (d.driveFileId is string && d.driveFileId.size() <= 140)) &&
+             (!('imageUrl' in d) || (d.imageUrl is string && d.imageUrl.size() <= 500)) &&
+             (!('uploadedByName' in d) || (d.uploadedByName is string && d.uploadedByName.size() <= 120)) &&
+             (!('createdAtMs' in d) || isIntOrFloat(d.createdAtMs)) &&
+             (!('appVersion' in d) || (d.appVersion is string && d.appVersion.size() <= 40)) &&
+             (!('updatedByRole' in d) || (d.updatedByRole is string && d.updatedByRole.size() <= 30)) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    match /schools/{schoolId} {
+      // Teachers & web client must enter the exact School ID; global listing of all schools is blocked
+      allow get: if isValidSchoolCode(schoolId);
+      allow list: if false;
+
+      allow create: if isValidSchoolCode(schoolId) &&
+                       request.resource.data.schoolId is string &&
+                       request.resource.data.schoolId == schoolId &&
+                       request.resource.data.schoolName is string &&
+                       request.resource.data.schoolName.size() >= 1 &&
+                       isValidSchoolWorkspace(request.resource.data, schoolId);
+
+      allow update: if isValidSchoolCode(schoolId) &&
+                       (!('schoolId' in resource.data) || !('schoolId' in request.resource.data) || request.resource.data.schoolId == resource.data.schoolId) &&
+                       isValidSchoolWorkspace(request.resource.data, schoolId);
+
+      allow delete: if false;
+
+      match /students/{studentId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create: if isValidSchoolCode(schoolId) && isValidId(studentId) &&
+                         isValidSchoolStudent(request.resource.data, schoolId);
+
+        allow update: if isValidSchoolCode(schoolId) && isValidId(studentId) &&
+                         isValidSchoolStudent(request.resource.data, schoolId);
+
+        allow delete: if isValidSchoolCode(schoolId) && isValidId(studentId);
+      }
+
+      match /subjects/{subjectId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create, update: if isValidSchoolCode(schoolId) && isValidId(subjectId) &&
+                                 isValidSchoolSubject(request.resource.data, schoolId);
+
+        allow delete: if isValidSchoolCode(schoolId) && isValidId(subjectId);
+      }
+
+      match /customFields/{fieldId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create, update: if isValidSchoolCode(schoolId) && isValidId(fieldId) &&
+                                 isValidSchoolCustomField(request.resource.data, schoolId);
+
+        allow delete: if isValidSchoolCode(schoolId) && isValidId(fieldId);
+      }
+
+      match /attendanceLogs/{logId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create, update: if isValidSchoolCode(schoolId) && isValidId(logId) &&
+                                 isValidAttendanceLog(request.resource.data, schoolId);
+
+        allow delete: if isValidSchoolCode(schoolId) && isValidId(logId);
+      }
+
+      match /pendingChanges/{changeId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create: if isValidSchoolCode(schoolId) && isValidId(changeId) &&
+                         request.resource.data.status == 'PENDING' &&
+                         isValidPendingChange(request.resource.data, schoolId);
+
+        allow update: if isValidSchoolCode(schoolId) && isValidId(changeId) &&
+                         isValidPendingChange(request.resource.data, schoolId);
+
+        allow delete: if isValidSchoolCode(schoolId) && isValidId(changeId);
+      }
+
+      match /parentNotices/{noticeId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create, update: if isValidSchoolCode(schoolId) && isValidId(noticeId) &&
+                                 isValidSchoolParentNotice(request.resource.data, schoolId);
+
+        allow delete: if isValidSchoolCode(schoolId) && isValidId(noticeId);
+      }
+
+      match /messages/{messageId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create, update: if isValidSchoolCode(schoolId) && isValidId(messageId) &&
+                                 isValidSchoolChatMessage(request.resource.data, schoolId);
+
+        allow delete: if isValidSchoolCode(schoolId) && isValidId(messageId);
+      }
+
+      match /appReleaseChunks/{chunkId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create, update: if isValidSchoolCode(schoolId) && isValidId(chunkId) &&
+                                 isValidAppReleaseChunk(request.resource.data, schoolId);
+
+        allow delete: if isValidSchoolCode(schoolId) && isValidId(chunkId);
+      }
+
+      match /studentMarks/{markDocId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create, update: if isValidSchoolCode(schoolId) && isValidId(markDocId) &&
+                                 isValidStudentMarkRecord(request.resource.data, schoolId);
+
+        allow delete: if false;
+      }
+
+      match /auditLogs/{logId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create, update: if isValidSchoolCode(schoolId) && isValidId(logId) &&
+                                 isValidAuditLog(request.resource.data, schoolId);
+
+        allow delete: if false;
+      }
+
+      match /systemSnapshots/{snapshotId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create, update: if isValidSchoolCode(schoolId) && isValidId(snapshotId) &&
+                                 isValidSystemSnapshot(request.resource.data, schoolId);
+
+        allow delete: if false;
+      }
+
+      match /guardianAccounts/{guardianId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create: if isValidSchoolCode(schoolId) && isValidId(guardianId) &&
+                         request.resource.data.approvalStatus == 'PENDING' &&
+                         request.resource.data.passwordHash is string &&
+                         request.resource.data.passwordHash.size() >= 32 &&
+                         isValidGuardianAccount(request.resource.data, schoolId);
+
+        allow update: if isValidSchoolCode(schoolId) && isValidId(guardianId) &&
+                         isValidGuardianAccount(request.resource.data, schoolId);
+
+        allow delete: if isValidSchoolCode(schoolId) && isValidId(guardianId);
+      }
+
+      match /pinAccounts/{pinAccountId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create, update: if isValidSchoolCode(schoolId) && isValidId(pinAccountId) &&
+                                 isValidPinAccount(request.resource.data, schoolId);
+
+        allow delete: if isValidSchoolCode(schoolId) && isValidId(pinAccountId);
+      }
+
+      match /routines/{routineId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create, update: if isValidSchoolCode(schoolId) && isValidId(routineId) &&
+                                 isValidRoutineDoc(request.resource.data, schoolId);
+
+        allow delete: if isValidSchoolCode(schoolId) && isValidId(routineId);
+      }
+
+      match /lessonPlans/{planId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create, update: if isValidSchoolCode(schoolId) && isValidId(planId) &&
+                                 isValidLessonPlanDoc(request.resource.data, schoolId);
+
+        allow delete: if isValidSchoolCode(schoolId) && isValidId(planId);
+      }
+
+      match /notifications/{notificationId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create, update: if isValidSchoolCode(schoolId) && isValidId(notificationId) &&
+                                 isValidNotificationDoc(request.resource.data, schoolId);
+
+        allow delete: if isValidSchoolCode(schoolId) && isValidId(notificationId);
+      }
+
+      match /holidayCalendar/{holidayId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create, update: if isValidSchoolCode(schoolId) && isValidId(holidayId) &&
+                                 isValidDpeHoliday(request.resource.data, schoolId);
+
+        allow delete: if isValidSchoolCode(schoolId) && isValidId(holidayId);
+      }
+
+      match /teacherLeaves/{leaveId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create, update: if isValidSchoolCode(schoolId) && isValidId(leaveId) &&
+                                 isValidTeacherLeaveProxy(request.resource.data, schoolId);
+
+        allow delete: if isValidSchoolCode(schoolId) && isValidId(leaveId);
+      }
+
+      match /schoolLifePhotos/{photoId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create, update: if isValidSchoolCode(schoolId) && isValidId(photoId) &&
+                                 isValidSchoolLifePhoto(request.resource.data, schoolId);
+
+        allow delete: if isValidSchoolCode(schoolId) && isValidId(photoId);
+      }
+    }
+
+    // ─────────────────────────── LEGACY V1.0 USER COLLECTIONS (READ/MIGRATE SUPPORT ONLY) ───────────────────────────
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow write: if isOwner(userId) && isValidId(userId);
+
+      match /{subcollection}/{docId} {
+        allow read, write: if isOwner(userId) && isValidId(docId);
+      }
+    }
+  }
+}
