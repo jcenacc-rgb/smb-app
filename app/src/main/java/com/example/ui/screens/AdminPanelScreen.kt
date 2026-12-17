@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -177,9 +178,14 @@ fun AdminPanelScreen(
     onOpenFieldManager: () -> Unit,
     onExportReport: () -> Unit,
     onBackupExcelToDeviceOrDrive: () -> Unit,
+    onBackupModule1Profiles: () -> Unit = {},
+    onBackupModule2Photos: () -> Unit = {},
+    onBackupModule3Exams: () -> Unit = {},
+    onBackupModule4Office: () -> Unit = {},
     onBackupJsonToDevice: () -> Unit = {},
     onBackupExcelToCloudShare: () -> Unit,
     onRestoreFromDeviceOrDrive: () -> Unit,
+    onRestoreMultipleFromDevice: () -> Unit = onRestoreFromDeviceOrDrive,
     onOpenPromotionManager: () -> Unit = {},
     onPromoteToNextYear: (Int) -> Unit,
     driveConnectedEmail: String = "",
@@ -238,6 +244,7 @@ fun AdminPanelScreen(
     holidays: List<DpeHolidayEntry> = emptyList(),
     onSaveHolidayEntries: (List<DpeHolidayEntry>, () -> Unit) -> Unit = { _, done -> done() },
     onImportHolidaysText: (String, () -> Unit) -> Unit = { _, done -> done() },
+    onImportHolidayFile: (Uri, () -> Unit) -> Unit = { _, done -> done() },
     onDeleteHolidayEntry: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -450,6 +457,7 @@ fun AdminPanelScreen(
                     holidays = holidays,
                     onSaveHolidayEntries = onSaveHolidayEntries,
                     onImportHolidaysText = onImportHolidaysText,
+                    onImportHolidayFile = onImportHolidayFile,
                     onDeleteHolidayEntry = onDeleteHolidayEntry
                 )
             }
@@ -491,6 +499,13 @@ fun AdminPanelScreen(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                )
+                                Text(
+                                    text = "v${BuildConfig.VERSION_NAME} • Build ${BuildConfig.BUILD_TIMESTAMP}",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                             IconButton(
@@ -642,6 +657,107 @@ fun AdminPanelScreen(
                             fontWeight = FontWeight.SemiBold
                         )
 
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (isBn) {
+                                        "মডিউলার ৪-পার্ট Excel ব্যাকআপ (Student ID সংযুক্ত • Zero Base64)"
+                                    } else {
+                                        "4-Part Modular Excel Backup (Student ID Linked • Zero Base64)"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = if (isBn) {
+                                        "মেমোরি ক্র্যাশ (OOM) রোধে ছবি Base64 হিসেবে নয়, সরাসরি Google Drive লিংকে সংরক্ষিত হয়। প্রতিটি শিটের কলাম A হলো Student ID।"
+                                    } else {
+                                        "Prevents OOM crashes by exporting Drive URLs instead of Base64 images. Column A in every student sheet is Student ID for relational sync."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = onBackupModule1Profiles,
+                                        enabled = studentCount > 0 && !isSaving,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("settings_backup_mod1_profiles")
+                                    ) {
+                                        Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = if (isBn) "১. প্রোফাইল" else "1. Profiles",
+                                            maxLines = 1
+                                        )
+                                    }
+                                    FilledTonalButton(
+                                        onClick = onBackupModule2Photos,
+                                        enabled = studentCount > 0 && !isSaving,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("settings_backup_mod2_photos")
+                                    ) {
+                                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = if (isBn) "২. ছবির লিংক" else "2. Photo Links",
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = onBackupModule3Exams,
+                                        enabled = studentCount > 0 && !isSaving,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("settings_backup_mod3_exams")
+                                    ) {
+                                        Icon(Icons.Rounded.Grade, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = if (isBn) "৩. পরীক্ষার নম্বর" else "3. Exam Marks",
+                                            maxLines = 1
+                                        )
+                                    }
+                                    FilledTonalButton(
+                                        onClick = onBackupModule4Office,
+                                        enabled = !isSaving,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("settings_backup_mod4_office")
+                                    ) {
+                                        Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = if (isBn) "৪. অফিস ও উপস্থিতি" else "4. Office & Att.",
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         if (isWide) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -657,7 +773,7 @@ fun AdminPanelScreen(
                                 ) {
                                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Excel (.xlsx)", maxLines = 1)
+                                    Text("All-in-One (.xlsx)", maxLines = 1)
                                 }
                                 FilledTonalButton(
                                     onClick = onBackupJsonToDevice,
@@ -683,7 +799,7 @@ fun AdminPanelScreen(
                             ) {
                                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text(if (isBn) "পূর্ণ Excel (.xlsx) ব্যাকআপ সেভ" else "Save Full Excel (.xlsx) Backup")
+                                Text(if (isBn) "সমন্বিত Excel (.xlsx) ব্যাকআপ সেভ" else "Save All-in-One Excel (.xlsx)")
                             }
                             FilledTonalButton(
                                 onClick = onBackupJsonToDevice,
@@ -713,7 +829,7 @@ fun AdminPanelScreen(
                         }
 
                         OutlinedButton(
-                            onClick = onRestoreFromDeviceOrDrive,
+                            onClick = onRestoreMultipleFromDevice,
                             enabled = !isSaving,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -722,7 +838,13 @@ fun AdminPanelScreen(
                         ) {
                             Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(if (isBn) "Excel / JSON থেকে রিস্টোর করুন" else "Restore from Excel (.xlsx) or JSON")
+                            Text(
+                                text = if (isBn) {
+                                    "স্মার্ট রিস্টোর (১টি বা একাধিক Excel / JSON)"
+                                } else {
+                                    "Smart Restore (1 or Multiple Excel / JSON Files)"
+                                }
+                            )
                         }
 
                         TextButton(

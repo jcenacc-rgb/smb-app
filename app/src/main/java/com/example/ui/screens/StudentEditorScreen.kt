@@ -104,6 +104,9 @@ fun StudentEditorScreen(
     onDeleteCustomField: (CustomFieldDef) -> Unit,
     onUploadPhotoToDrive: (StudentRecord, ByteArray) -> Unit = { _, _ -> },
     onDeleteStudentPhoto: (StudentRecord, onDone: () -> Unit) -> Unit = { _, done -> done() },
+    customDropdownOptions: Map<String, List<String>> = emptyMap(),
+    isAdmin: Boolean = true,
+    onAddCustomDropdownOption: (fieldId: String, label: String, newOption: String) -> Unit = { _, _, _ -> },
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -491,6 +494,10 @@ fun StudentEditorScreen(
                         student = draft,
                         expandAllDetails = expandAllDetails,
                         schoolId = schoolId,
+                        customFields = customFields,
+                        customDropdownOptions = customDropdownOptions,
+                        isAdmin = isAdmin,
+                        onAddCustomDropdownOption = onAddCustomDropdownOption,
                         pendingPhotoBase64 = pendingPhotoBase64,
                         pendingPhotoDeleted = pendingPhotoDeleted,
                         onPhotoChanged = { b64, deleted ->
@@ -577,6 +584,9 @@ fun StudentEditorScreen(
                         student = draft,
                         customFields = customFields,
                         expandAllDetails = expandAllDetails,
+                        customDropdownOptions = customDropdownOptions,
+                        isAdmin = isAdmin,
+                        onAddCustomDropdownOption = onAddCustomDropdownOption,
                         onChange = { draft = it },
                         onRequestAddCustomField = { showCustomFieldDialog = true },
                         onRequestEditCustomField = { editingCustomField = it },

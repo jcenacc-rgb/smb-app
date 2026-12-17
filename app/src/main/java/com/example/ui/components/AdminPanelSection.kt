@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -141,6 +142,7 @@ fun AdminPanelSection(
     holidays: List<DpeHolidayEntry> = emptyList(),
     onSaveHolidayEntries: (List<DpeHolidayEntry>, () -> Unit) -> Unit = { _, done -> done() },
     onImportHolidaysText: (String, () -> Unit) -> Unit = { _, done -> done() },
+    onImportHolidayFile: (Uri, () -> Unit) -> Unit = { _, done -> done() },
     onDeleteHolidayEntry: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -500,6 +502,7 @@ fun AdminPanelSection(
                                             holidays = holidays,
                                             onSaveHolidayEntries = onSaveHolidayEntries,
                                             onImportHolidaysText = onImportHolidaysText,
+                                            onImportHolidayFile = onImportHolidayFile,
                                             onDeleteHolidayEntry = onDeleteHolidayEntry
                                         )
                                         AdminHubCategory.CONTACTS_WA -> AdminContactsWhatsAppPanel(

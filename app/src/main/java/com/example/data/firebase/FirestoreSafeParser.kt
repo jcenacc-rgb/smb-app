@@ -311,6 +311,24 @@ object FirestoreSafeParser {
             minRequiredAppVersion = anyToCleanString(d["minRequiredAppVersion"]),
             updatedByRole = anyToCleanString(d["updatedByRole"]),
             stipendAttendanceThresholdPct = anyToLong(d["stipendAttendanceThresholdPct"], 80L).coerceIn(50L, 100L),
+            customDropdownOptions = (d["customDropdownOptions"] as? Map<*, *>)?.entries
+                ?.mapNotNull { (k, v) ->
+                    val key = anyToCleanString(k)
+                    val list = (v as? List<*>)?.map { anyToCleanString(it) }?.filter { it.isNotBlank() }?.distinct().orEmpty()
+                    if (key.isNotBlank() && list.isNotEmpty()) key to list else null
+                }?.toMap().orEmpty(),
+            customGovtPortals = (d["customGovtPortals"] as? List<*>)?.mapNotNull { item ->
+                val m = item as? Map<*, *> ?: return@mapNotNull null
+                val name = anyToCleanString(m["name"])
+                val url = com.example.data.model.CustomGovtPortal.sanitizePortalUrl(anyToCleanString(m["url"]))
+                if (name.isBlank() || url.isBlank()) return@mapNotNull null
+                com.example.data.model.CustomGovtPortal(
+                    id = anyToCleanString(m["id"]).ifBlank { "portal_${anyToLong(m["createdAtMs"], 0L)}" },
+                    name = name,
+                    url = url,
+                    createdAtMs = anyToLong(m["createdAtMs"], 0L)
+                )
+            }.orEmpty(),
             createdAt = doc.safeTimestamp("createdAt"),
             updatedAt = doc.safeTimestamp("updatedAt")
         )

@@ -138,6 +138,8 @@ data class StudentRecord(
             .joinToString(", ")
     }
 
+    fun shiftLabel(): String = customValue("cf_govt_shift").trim()
+
     fun resolvedMessagingPlatform(): String = MessagingPlatforms.normalize(guardianMessagingApp)
 
     fun isImoPreferred(): Boolean = resolvedMessagingPlatform() == MessagingPlatforms.IMO

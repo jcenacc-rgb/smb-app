@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -34,7 +36,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -43,6 +47,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -286,7 +291,8 @@ fun AnalyticsScreen(
             }
 
             BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-                val isWide = maxWidth >= 680.dp
+                val isSplitTablet = maxWidth >= 600.dp
+                val isWide = if (isSplitTablet) (maxWidth - 268.dp) >= 620.dp else maxWidth >= 680.dp
                 val errorColor = MaterialTheme.colorScheme.error
 
                 val schoolSum = schoolBundle.summary
@@ -391,57 +397,60 @@ fun AnalyticsScreen(
                     }
                 }
 
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    // Header + 4-Mode Switcher
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Column {
-                                Text(
-                                    text = if (isBangla) "একাডেমিক বিশ্লেষণ ও স্কাউটিং" else "Coaching & Performance Analytics",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (isBangla) {
-                                        "$selectedYear — ঝুঁকিপূর্ণ, উন্নতিশীল শিক্ষার্থী, দুর্বলতা ও গ্রাফ"
-                                    } else {
-                                        "$selectedYear — School, Class, Student & Weakness Finder"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                val renderChartsLazyColumn: @Composable (Modifier) -> Unit = { listMod ->
+                    LazyColumn(
+                        modifier = listMod,
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        if (!isSplitTablet) {
+                            // Header + 4-Mode Switcher (mobile / narrow layout)
+                            item {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Column {
+                                        Text(
+                                            text = if (isBangla) "একাডেমিক বিশ্লেষণ ও স্কাউটিং" else "Coaching & Performance Analytics",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (isBangla) {
+                                                "$selectedYear — ঝুঁকিপূর্ণ, উন্নতিশীল শিক্ষার্থী, দুর্বলতা ও গ্রাফ"
+                                            } else {
+                                                "$selectedYear — School, Class, Student & Weakness Finder"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
 
-                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                AnalyticsViewMode.entries.forEachIndexed { idx, option ->
-                                    SegmentedButton(
-                                        selected = mode == option,
-                                        onClick = { mode = option },
-                                        shape = SegmentedButtonDefaults.itemShape(idx, AnalyticsViewMode.entries.size),
-                                        icon = {
-                                            Icon(
-                                                imageVector = when (option) {
-                                                    AnalyticsViewMode.SCHOOL_COACH -> Icons.Rounded.AccountBalance
-                                                    AnalyticsViewMode.CLASS_COACH -> Icons.Rounded.Class
-                                                    AnalyticsViewMode.STUDENT_SCOUT -> Icons.Rounded.Person
-                                                    AnalyticsViewMode.FINDER -> Icons.Rounded.FilterList
+                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                        AnalyticsViewMode.entries.forEachIndexed { idx, option ->
+                                            SegmentedButton(
+                                                selected = mode == option,
+                                                onClick = { mode = option },
+                                                shape = SegmentedButtonDefaults.itemShape(idx, AnalyticsViewMode.entries.size),
+                                                icon = {
+                                                    Icon(
+                                                        imageVector = when (option) {
+                                                            AnalyticsViewMode.SCHOOL_COACH -> Icons.Rounded.AccountBalance
+                                                            AnalyticsViewMode.CLASS_COACH -> Icons.Rounded.Class
+                                                            AnalyticsViewMode.STUDENT_SCOUT -> Icons.Rounded.Person
+                                                            AnalyticsViewMode.FINDER -> Icons.Rounded.FilterList
+                                                        },
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
                                                 },
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        },
-                                        modifier = Modifier.testTag("analytics_mode_${option.name.lowercase()}")
-                                    ) {
-                                        Text(option.localized(isBangla), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                modifier = Modifier.testTag("analytics_mode_${option.name.lowercase()}")
+                                            ) {
+                                                Text(option.localized(isBangla), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
 
                     when (mode) {
                         // ─────────────────────────── 1. WHOLE SCHOOL COACH ───────────────────────────
@@ -453,20 +462,22 @@ fun AnalyticsScreen(
                             val bottleneckBars = schoolBottleneckBars
                             val talentBars = schoolTalentBars
 
-                            item {
-                                Button(
-                                    onClick = { onOpenExportSheet(allStudents) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("analytics_export_share_button")
-                                ) {
-                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        if (isBangla) "পুরো স্কুলের রিপোর্ট এক্সপোর্ট / শেয়ার (${allStudents.size} জন)"
-                                        else "Export / Share Whole School (${allStudents.size} Students)"
-                                    )
+                            if (!isSplitTablet) {
+                                item {
+                                    Button(
+                                        onClick = { onOpenExportSheet(allStudents) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("analytics_export_share_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            if (isBangla) "পুরো স্কুলের রিপোর্ট এক্সপোর্ট / শেয়ার (${allStudents.size} জন)"
+                                            else "Export / Share Whole School (${allStudents.size} Students)"
+                                        )
+                                    }
                                 }
                             }
 
@@ -589,41 +600,43 @@ fun AnalyticsScreen(
                             val bottleneckBars = classBottleneckBars
                             val contSumBars = classContSumBars
 
-                            item {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        text = if (isBangla) "শ্রেণি নির্বাচন করুন:" else "Select Class:",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Row(
-                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        ClassLevels.ALL.forEach { cls ->
-                                            val count = allStudents.count { it.classLevel == cls }
-                                            FilterChip(
-                                                selected = selectedClass == cls,
-                                                onClick = { selectedClass = cls },
-                                                label = { Text("$cls ($count)") },
-                                                modifier = Modifier.testTag("analytics_class_chip_${cls.lowercase().replace(" ", "_")}")
+                            if (!isSplitTablet) {
+                                item {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = if (isBangla) "শ্রেণি নির্বাচন করুন:" else "Select Class:",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            ClassLevels.ALL.forEach { cls ->
+                                                val count = allStudents.count { it.classLevel == cls }
+                                                FilterChip(
+                                                    selected = selectedClass == cls,
+                                                    onClick = { selectedClass = cls },
+                                                    label = { Text("$cls ($count)") },
+                                                    modifier = Modifier.testTag("analytics_class_chip_${cls.lowercase().replace(" ", "_")}")
+                                                )
+                                            }
+                                        }
+
+                                        Button(
+                                            onClick = { onOpenExportSheet(classStudents.ifEmpty { allStudents }) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("analytics_export_share_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                if (isBangla) "$selectedClass এক্সপোর্ট / শেয়ার (${classStudents.size} জন)"
+                                                else "Export / Share $selectedClass (${classStudents.size} Students)"
                                             )
                                         }
-                                    }
-
-                                    Button(
-                                        onClick = { onOpenExportSheet(classStudents.ifEmpty { allStudents }) },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("analytics_export_share_button")
-                                    ) {
-                                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            if (isBangla) "$selectedClass এক্সপোর্ট / শেয়ার (${classStudents.size} জন)"
-                                            else "Export / Share $selectedClass (${classStudents.size} Students)"
-                                        )
                                     }
                                 }
                             }
@@ -776,53 +789,55 @@ fun AnalyticsScreen(
 
                         // ─────────────────────────── 3. STUDENT SCOUT & GRAPHS ───────────────────────────
                         AnalyticsViewMode.STUDENT_SCOUT -> {
-                            item {
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                                    shape = RoundedCornerShape(18.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            if (!isSplitTablet) {
+                                item {
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                                        shape = RoundedCornerShape(18.dp)
                                     ) {
-                                        OutlinedTextField(
-                                            value = studentSearch,
-                                            onValueChange = { studentSearch = it },
-                                            label = { Text(if (isBangla) "শিক্ষার্থী খুঁজুন (নাম, রোল বা শ্রেণি)" else "Search student (name, roll, class)") },
-                                            singleLine = true,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .testTag("analytics_student_search")
-                                        )
-                                        Row(
-                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            matchingStudents.take(30).forEach { s ->
-                                                FilterChip(
-                                                    selected = activeStudent.id == s.id,
-                                                    onClick = { selectedStudentId = s.id },
-                                                    label = { Text("${s.primaryName()} (${ClassLevels.shortLabel(s.classLevel)}-${s.rollNumber})") }
-                                                )
-                                            }
-                                        }
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Button(
-                                                onClick = { onOpenStudentProfile(activeStudent) },
+                                            OutlinedTextField(
+                                                value = studentSearch,
+                                                onValueChange = { studentSearch = it },
+                                                label = { Text(if (isBangla) "শিক্ষার্থী খুঁজুন (নাম, রোল বা শ্রেণি)" else "Search student (name, roll, class)") },
+                                                singleLine = true,
                                                 modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(46.dp)
+                                                    .fillMaxWidth()
+                                                    .testTag("analytics_student_search")
+                                            )
+                                            Row(
+                                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                Text(if (isBangla) "৪-পেজ স্কাউট প্রোফাইল খুলুন" else "Open 4-Page Scout Profile")
+                                                matchingStudents.take(30).forEach { s ->
+                                                    FilterChip(
+                                                        selected = activeStudent.id == s.id,
+                                                        onClick = { selectedStudentId = s.id },
+                                                        label = { Text("${s.primaryName()} (${ClassLevels.shortLabel(s.classLevel)}-${s.rollNumber})") }
+                                                    )
+                                                }
                                             }
-                                            Button(
-                                                onClick = { onOpenExportSheet(listOf(activeStudent)) },
-                                                modifier = Modifier.height(46.dp)
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                Icon(Icons.Rounded.Share, contentDescription = "Share Student Report", modifier = Modifier.size(18.dp))
+                                                Button(
+                                                    onClick = { onOpenStudentProfile(activeStudent) },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(48.dp)
+                                                ) {
+                                                    Text(if (isBangla) "৪-পেজ স্কাউট প্রোফাইল খুলুন" else "Open 4-Page Scout Profile")
+                                                }
+                                                Button(
+                                                    onClick = { onOpenExportSheet(listOf(activeStudent)) },
+                                                    modifier = Modifier.height(48.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Share, contentDescription = "Share Student Report", modifier = Modifier.size(18.dp))
+                                                }
                                             }
                                         }
                                     }
@@ -990,6 +1005,189 @@ fun AnalyticsScreen(
                             }
                         }
                     }
+                }
+                }
+
+                if (isSplitTablet) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .width(268.dp)
+                                .fillMaxHeight()
+                                .testTag("analytics_tablet_left_pane")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = if (isBangla) "একাডেমিক বিশ্লেষণ ও স্কাউটিং" else "Coaching & Analytics",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "$selectedYear • ${allStudents.size} ${if (isBangla) "জন" else "Students"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    AnalyticsViewMode.entries.forEach { option ->
+                                        val selected = mode == option
+                                        val icon = when (option) {
+                                            AnalyticsViewMode.SCHOOL_COACH -> Icons.Rounded.AccountBalance
+                                            AnalyticsViewMode.CLASS_COACH -> Icons.Rounded.Class
+                                            AnalyticsViewMode.STUDENT_SCOUT -> Icons.Rounded.Person
+                                            AnalyticsViewMode.FINDER -> Icons.Rounded.FilterList
+                                        }
+                                        if (selected) {
+                                            Button(
+                                                onClick = { mode = option },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(48.dp)
+                                                    .testTag("analytics_mode_${option.name.lowercase()}")
+                                            ) {
+                                                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(option.localized(isBangla), modifier = Modifier.weight(1f), maxLines = 1)
+                                            }
+                                        } else {
+                                            FilledTonalButton(
+                                                onClick = { mode = option },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(48.dp)
+                                                    .testTag("analytics_mode_${option.name.lowercase()}")
+                                            ) {
+                                                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(option.localized(isBangla), modifier = Modifier.weight(1f), maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider()
+
+                                when (mode) {
+                                    AnalyticsViewMode.SCHOOL_COACH -> {
+                                        Button(
+                                            onClick = { onOpenExportSheet(allStudents) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("analytics_export_share_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(if (isBangla) "স্কুল রিপোর্ট এক্সপোর্ট" else "Export School Report", maxLines = 1)
+                                        }
+                                    }
+
+                                    AnalyticsViewMode.CLASS_COACH -> {
+                                        Text(
+                                            text = if (isBangla) "শ্রেণি নির্বাচন করুন" else "Select Class",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        ClassLevels.ALL.forEach { cls ->
+                                            val count = allStudents.count { it.classLevel == cls }
+                                            FilterChip(
+                                                selected = selectedClass == cls,
+                                                onClick = { selectedClass = cls },
+                                                label = { Text("$cls ($count)") },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("analytics_class_chip_${cls.lowercase().replace(" ", "_")}")
+                                            )
+                                        }
+                                        Button(
+                                            onClick = { onOpenExportSheet(classStudents.ifEmpty { allStudents }) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("analytics_export_share_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(if (isBangla) "$selectedClass শেয়ার" else "Share $selectedClass", maxLines = 1)
+                                        }
+                                    }
+
+                                    AnalyticsViewMode.STUDENT_SCOUT -> {
+                                        OutlinedTextField(
+                                            value = studentSearch,
+                                            onValueChange = { studentSearch = it },
+                                            label = { Text(if (isBangla) "শিক্ষার্থী খুঁজুন" else "Search student") },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("analytics_student_search")
+                                        )
+                                        matchingStudents.take(35).forEach { s ->
+                                            FilterChip(
+                                                selected = activeStudent.id == s.id,
+                                                onClick = { selectedStudentId = s.id },
+                                                label = {
+                                                    Text(
+                                                        text = "${s.primaryName()} (${ClassLevels.shortLabel(s.classLevel)}-${s.rollNumber})",
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                        Button(
+                                            onClick = { onOpenStudentProfile(activeStudent) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                        ) {
+                                            Text(if (isBangla) "৪-পেজ স্কাউট প্রোফাইল" else "Open 4-Page Profile", maxLines = 1)
+                                        }
+                                        FilledTonalButton(
+                                            onClick = { onOpenExportSheet(listOf(activeStudent)) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(if (isBangla) "রিপোর্ট শেয়ার" else "Share Report", maxLines = 1)
+                                        }
+                                    }
+
+                                    AnalyticsViewMode.FINDER -> {
+                                        Text(
+                                            text = if (isBangla) {
+                                                "ডান পাশে বিষয়, দক্ষতা ও দুর্বলতা ফিল্টার ব্যবহার করুন।"
+                                            } else {
+                                                "Use the filters on the right to scout weak or skilled students."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        VerticalDivider()
+
+                        renderChartsLazyColumn(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    }
+                } else {
+                    renderChartsLazyColumn(Modifier.fillMaxSize())
                 }
             }
         }

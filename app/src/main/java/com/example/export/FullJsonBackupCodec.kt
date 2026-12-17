@@ -4,6 +4,7 @@ import com.example.data.model.AttendanceLog
 import com.example.data.model.ClassLevels
 import com.example.data.model.CustomFieldDef
 import com.example.data.model.CustomFieldTypes
+import com.example.data.model.CustomGovtPortal
 import com.example.data.model.DayRoutine
 import com.example.data.model.DpeHolidayEntry
 import com.example.data.model.GradeScopes
@@ -663,6 +664,25 @@ object FullJsonBackupCodec {
             imageUrl = url,
             uploadedByName = obj.optString("uploadedByName", "Admin").trim(),
             createdAtMs = obj.optLong("createdAtMs", 0L)
+        )
+    }
+
+    fun encodeCustomPortalJson(p: CustomGovtPortal): JSONObject = JSONObject().apply {
+        put("id", p.id)
+        put("name", p.name)
+        put("url", CustomGovtPortal.sanitizePortalUrl(p.url))
+        put("createdAtMs", p.createdAtMs)
+    }
+
+    fun decodeCustomPortalJson(obj: JSONObject): CustomGovtPortal? {
+        val name = obj.optString("name", "").trim()
+        val url = CustomGovtPortal.sanitizePortalUrl(obj.optString("url", ""))
+        if (name.isBlank() || url.isBlank()) return null
+        return CustomGovtPortal(
+            id = obj.optString("id", "").trim().ifBlank { generateShortId("portal") },
+            name = name.take(80),
+            url = url.take(500),
+            createdAtMs = obj.optLong("createdAtMs", System.currentTimeMillis())
         )
     }
 

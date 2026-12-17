@@ -1,4 +1,8 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 plugins {
   alias(libs.plugins.android.application)
@@ -16,8 +20,12 @@ android {
     applicationId = "com.aistudio.shikkhakhata.kmxprq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 15
-    versionName = "2.4"
+    versionCode = 16
+    versionName = "2.5"
+
+    val buildDateStamp = ZonedDateTime.now(ZoneId.of("Asia/Dhaka"))
+      .format(DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH))
+    buildConfigField("String", "BUILD_TIMESTAMP", "\"$buildDateStamp\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -122,6 +130,7 @@ dependencies {
   implementation(libs.okhttp)
   implementation(libs.play.services.auth)
   implementation(libs.mlkit.segmentation.selfie)
+  implementation(libs.mlkit.text.recognition)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

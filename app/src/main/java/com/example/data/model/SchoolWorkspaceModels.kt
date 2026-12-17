@@ -331,6 +331,113 @@ object ExamDefaults {
 
 @Keep
 @IgnoreExtraProperties
+data class CustomGovtPortal(
+    val id: String = "",
+    val name: String = "",
+    val url: String = "",
+    val createdAtMs: Long = 0L
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "id" to id.trim().take(64),
+        "name" to name.trim().take(80),
+        "url" to sanitizePortalUrl(url).take(500),
+        "createdAtMs" to createdAtMs
+    )
+
+    companion object {
+        fun sanitizePortalUrl(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) return ""
+            val lower = trimmed.lowercase()
+            if (lower.startsWith("javascript:") || lower.startsWith("data:") || lower.startsWith("file:")) {
+                return ""
+            }
+            return when {
+                lower.startsWith("https://") || lower.startsWith("http://") -> trimmed
+                else -> "https://$trimmed"
+            }
+        }
+    }
+}
+
+object PortalWorkspaceCodec {
+    fun encodeDropdownOptions(map: Map<String, List<String>>): String {
+        val obj = JSONObject()
+        map.forEach { (key, list) ->
+            val cleanKey = key.trim()
+            if (cleanKey.isNotBlank()) {
+                val arr = JSONArray()
+                list.map { it.trim() }.filter { it.isNotBlank() }.distinct().forEach { arr.put(it) }
+                obj.put(cleanKey, arr)
+            }
+        }
+        return obj.toString()
+    }
+
+    fun decodeDropdownOptions(jsonStr: String): Map<String, List<String>> {
+        if (jsonStr.isBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(jsonStr)
+            val out = linkedMapOf<String, List<String>>()
+            obj.keys().forEach { key ->
+                val arr = obj.optJSONArray(key)
+                if (arr != null) {
+                    val items = buildList {
+                        for (i in 0 until arr.length()) {
+                            val v = arr.optString(i, "").trim()
+                            if (v.isNotBlank()) add(v)
+                        }
+                    }.distinct()
+                    if (items.isNotEmpty()) out[key] = items
+                }
+            }
+            out
+        }.getOrDefault(emptyMap())
+    }
+
+    fun encodeCustomPortals(portals: List<CustomGovtPortal>): String {
+        val arr = JSONArray()
+        portals.forEach { portal ->
+            val cleanUrl = CustomGovtPortal.sanitizePortalUrl(portal.url)
+            if (portal.name.isNotBlank() && cleanUrl.isNotBlank()) {
+                arr.put(JSONObject().apply {
+                    put("id", portal.id.ifBlank { "portal_${portal.createdAtMs}" })
+                    put("name", portal.name.trim().take(80))
+                    put("url", cleanUrl.take(500))
+                    put("createdAtMs", portal.createdAtMs)
+                })
+            }
+        }
+        return arr.toString()
+    }
+
+    fun decodeCustomPortals(jsonStr: String): List<CustomGovtPortal> {
+        if (jsonStr.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(jsonStr)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val name = obj.optString("name", "").trim()
+                    val url = CustomGovtPortal.sanitizePortalUrl(obj.optString("url", ""))
+                    if (name.isNotBlank() && url.isNotBlank()) {
+                        add(
+                            CustomGovtPortal(
+                                id = obj.optString("id", "portal_$i").ifBlank { "portal_$i" },
+                                name = name,
+                                url = url,
+                                createdAtMs = obj.optLong("createdAtMs", 0L)
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class SchoolWorkspace(
     @DocumentId val id: String = "",
     val schoolId: String = "",
@@ -358,6 +465,8 @@ data class SchoolWorkspace(
     val minRequiredAppVersion: String = "",
     val updatedByRole: String = "",
     val stipendAttendanceThresholdPct: Long = 80L,
+    val customDropdownOptions: Map<String, List<String>> = emptyMap(),
+    val customGovtPortals: List<CustomGovtPortal> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -447,6 +556,10 @@ data class SchoolWorkspace(
         "minRequiredAppVersion" to minRequiredAppVersion.trim().take(40),
         "updatedByRole" to updatedByRole.trim().take(30),
         "stipendAttendanceThresholdPct" to stipendAttendanceThresholdPct.coerceIn(50L, 100L),
+        "customDropdownOptions" to customDropdownOptions
+            .filterKeys { it.isNotBlank() }
+            .mapValues { (_, list) -> list.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(60) },
+        "customGovtPortals" to customGovtPortals.take(40).map { it.toMap() },
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
     )

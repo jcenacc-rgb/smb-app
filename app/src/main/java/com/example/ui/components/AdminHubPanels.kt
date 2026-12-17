@@ -1,8 +1,11 @@
 package com.example.ui.components
 
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Base64
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -61,8 +64,11 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -75,6 +81,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -1545,6 +1552,7 @@ internal fun AdminPeopleApprovalsPanel(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AdminAcademicsPanel(
     exams: List<ExamTermConfig>,
@@ -1561,6 +1569,7 @@ internal fun AdminAcademicsPanel(
     holidays: List<DpeHolidayEntry> = emptyList(),
     onSaveHolidayEntries: (List<DpeHolidayEntry>, () -> Unit) -> Unit = { _, done -> done() },
     onImportHolidaysText: (String, () -> Unit) -> Unit = { _, done -> done() },
+    onImportHolidayFile: (Uri, () -> Unit) -> Unit = { _, done -> done() },
     onDeleteHolidayEntry: (String) -> Unit = {}
 ) {
     var selectedClassForSubjects by remember { mutableStateOf(ClassLevels.ALL[1]) }
@@ -1570,7 +1579,17 @@ internal fun AdminAcademicsPanel(
     var holidayTitleBn by remember { mutableStateOf("") }
     var holidayTitleEn by remember { mutableStateOf("") }
     var showHolidayBulkDialog by remember { mutableStateOf(false) }
+    var showHolidayDateRangeDialog by remember { mutableStateOf(false) }
     var holidayBulkInput by remember { mutableStateOf("") }
+    val holidayFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportHolidayFile(uri) {
+                showHolidayBulkDialog = false
+            }
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // 1. Guardian Result Publish Control
@@ -1824,7 +1843,8 @@ internal fun AdminAcademicsPanel(
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedTextField(
                 value = holidayStartDate,
@@ -1839,6 +1859,26 @@ internal fun AdminAcademicsPanel(
                 label = { Text(if (isBn) "শেষ (ঐচ্ছিক)" else "End (Optional)") },
                 singleLine = true,
                 modifier = Modifier.weight(1f).testTag("admin_holiday_end_input")
+            )
+        }
+        OutlinedButton(
+            onClick = { showHolidayDateRangeDialog = true },
+            enabled = !isSaving,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("admin_holiday_date_range_button")
+        ) {
+            Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = if (isBn) {
+                    "ক্যালেন্ডার থেকে শুরুর ও শেষ তারিখ বাছুন"
+                } else {
+                    "Pick From-Date → To-Date on Calendar"
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
         OutlinedTextField(
@@ -1896,7 +1936,7 @@ internal fun AdminAcademicsPanel(
             ) {
                 Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(if (isBn) "CSV ইমপোর্ট" else "Bulk CSV")
+                Text(if (isBn) "Excel / বাল্ক" else "Excel / Bulk")
             }
         }
 
@@ -1944,23 +1984,92 @@ internal fun AdminAcademicsPanel(
         }
     }
 
+    if (showHolidayDateRangeDialog) {
+        val dateRangeState = rememberDateRangePickerState()
+        DatePickerDialog(
+            onDismissRequest = { showHolidayDateRangeDialog = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val sMillis = dateRangeState.selectedStartDateMillis
+                        val eMillis = dateRangeState.selectedEndDateMillis ?: sMillis
+                        if (sMillis != null) {
+                            holidayStartDate = HolidayCalendarEvaluator.formatUtcMillisToIso(sMillis)
+                            holidayEndDate = eMillis?.let { HolidayCalendarEvaluator.formatUtcMillisToIso(it) }
+                                ?.takeIf { it != holidayStartDate }
+                                .orEmpty()
+                        }
+                        showHolidayDateRangeDialog = false
+                    },
+                    enabled = dateRangeState.selectedStartDateMillis != null,
+                    modifier = Modifier.testTag("admin_holiday_range_confirm_button")
+                ) {
+                    Text(if (isBn) "তারিখ নির্বাচন করুন" else "Apply Dates")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showHolidayDateRangeDialog = false }) {
+                    Text(if (isBn) "বাতিল" else "Cancel")
+                }
+            }
+        ) {
+            DateRangePicker(
+                state = dateRangeState,
+                title = {
+                    Text(
+                        text = if (isBn) "ছুটির শুরু ও শেষ তারিখ বাছুন" else "Select Holiday Start & End Date",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
+                },
+                modifier = Modifier.height(440.dp)
+            )
+        }
+    }
+
     if (showHolidayBulkDialog) {
+        val parsedPreviewCount = remember(holidayBulkInput) {
+            HolidayCalendarEvaluator.parseHolidaysFromCsvOrText(holidayBulkInput, "").size
+        }
         AlertDialog(
             onDismissRequest = { if (!isSaving) showHolidayBulkDialog = false },
             icon = { Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
             title = {
                 Text(
-                    text = if (isBn) "DPE ছুটির তালিকা (CSV / টেক্সট) ইমপোর্ট" else "Bulk Import DPE Holidays",
+                    text = if (isBn) "DPE ছুটি ইমপোর্ট (Excel / CSV / টেক্সট)" else "Bulk Import DPE Holidays",
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilledTonalButton(
+                        onClick = {
+                            holidayFileLauncher.launch(
+                                arrayOf(
+                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                    "application/vnd.ms-excel",
+                                    "text/csv",
+                                    "text/comma-separated-values",
+                                    "text/plain",
+                                    "*/*"
+                                )
+                            )
+                        },
+                        enabled = !isSaving,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("admin_upload_holiday_excel_button")
+                    ) {
+                        Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isBn) "Excel (.xlsx) বা CSV ফাইল আপলোড করুন" else "Upload Excel (.xlsx) or CSV File")
+                    }
+                    HorizontalDivider()
                     Text(
                         text = if (isBn) {
-                            "প্রতি লাইনে তারিখ ও কারণ লিখুন:\n2026-02-21,আন্তর্জাতিক মাতৃভাষা দিবস\n2026-03-17,2026-03-26,পবিত্র ঈদুল ফিতর"
+                            "অথবা প্রতি লাইনে তারিখ ও কারণ পেস্ট করুন:\n2026-02-21,আন্তর্জাতিক মাতৃভাষা দিবস\n2026-03-17,2026-03-26,পবিত্র ঈদুল ফিতর"
                         } else {
-                            "Paste one holiday per line:\n2026-02-21,International Mother Language Day\n2026-03-17,2026-03-26,Eid-ul-Fitr"
+                            "Or paste multiple holiday lines:\n2026-02-21,International Mother Language Day\n2026-03-17,2026-03-26,Eid-ul-Fitr"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1968,11 +2077,19 @@ internal fun AdminAcademicsPanel(
                     OutlinedTextField(
                         value = holidayBulkInput,
                         onValueChange = { holidayBulkInput = it },
-                        minLines = 5,
-                        maxLines = 9,
+                        minLines = 4,
+                        maxLines = 8,
                         placeholder = { Text("2026-03-26,স্বাধীনতা দিবস") },
                         modifier = Modifier.fillMaxWidth().testTag("admin_bulk_holidays_input")
                     )
+                    if (parsedPreviewCount > 0) {
+                        Text(
+                            text = if (isBn) "$parsedPreviewCount টি ছুটি শনাক্ত হয়েছে" else "$parsedPreviewCount holiday entry(ies) detected",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -1983,7 +2100,7 @@ internal fun AdminAcademicsPanel(
                             showHolidayBulkDialog = false
                         }
                     },
-                    enabled = !isSaving && holidayBulkInput.isNotBlank(),
+                    enabled = !isSaving && parsedPreviewCount > 0,
                     modifier = Modifier.testTag("admin_confirm_bulk_holidays_button")
                 ) {
                     Text(if (isBn) "ইমপোর্ট ও সংরক্ষণ" else "Import & Save")

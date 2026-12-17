@@ -1,11 +1,17 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -13,45 +19,64 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.UploadFile
@@ -68,6 +93,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -75,6 +101,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -84,10 +111,12 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -113,6 +142,7 @@ import com.example.data.drive.GoogleDrivePhotoService
 import com.example.data.model.AttendanceLog
 import com.example.data.model.ClassLevels
 import com.example.data.model.CustomFieldDef
+import com.example.data.model.CustomGovtPortal
 import com.example.data.model.ExamDefaults
 import com.example.data.model.ExamResultCalculator
 import com.example.data.model.ExamTermConfig
@@ -159,12 +189,14 @@ fun GovtPortalScreen(
     attendanceLogs: List<AttendanceLog> = emptyList(),
     examConfigs: List<ExamTermConfig> = ExamDefaults.defaultThreeExams(),
     isAdmin: Boolean = false,
+    customDropdownOptions: Map<String, List<String>> = emptyMap(),
+    customGovtPortals: List<CustomGovtPortal> = emptyList(),
+    onUpsertCustomPortal: (CustomGovtPortal) -> Unit = {},
+    onDeleteCustomPortal: (String) -> Unit = {},
     onUpdateStipendThreshold: (Long) -> Unit = {},
     onBatchSaveStudents: (Map<String, Map<String, Any>>, String, () -> Unit) -> Unit = { _, _, done -> done() },
     modifier: Modifier = Modifier
 ) {
-    BackHandler(onBack = onBack)
-
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val isBangla = LocalAppLanguage.current == AppLanguage.BN
@@ -177,6 +209,13 @@ fun GovtPortalScreen(
     var searchFilter by rememberSaveable { mutableStateOf("") }
     var editingStudentForPortal by remember { mutableStateOf<StudentRecord?>(null) }
     var activeBrowserStudentId by rememberSaveable { mutableStateOf("") }
+    var showCustomPortalManager by remember { mutableStateOf(false) }
+    var requestedPortalUrl by remember { mutableStateOf<String?>(null) }
+    var requestedPortalNonce by remember { mutableIntStateOf(0) }
+
+    BackHandler(enabled = activeModeIdx == 0) {
+        onBack()
+    }
 
     // Primary Scholarship specific filter state
     var scholarshipMinExamPct by rememberSaveable { mutableIntStateOf(70) }
@@ -326,113 +365,120 @@ fun GovtPortalScreen(
         displayedReadinessList.map { it.student }
     }
 
+    val isBrowserMode = activeModeIdx == 1
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        contentWindowInsets = if (isBrowserMode) WindowInsets(0, 0, 0, 0) else WindowInsets(0, 0, 0, 0),
         topBar = {
-            CenterAlignedTopAppBar(
-                title = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = strings.menuGovtPortal,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val displayCode = workspace?.effectiveDisplaySchoolCode() ?: SchoolDefaults.SCHOOL_CODE
-                        val emis = workspace?.effectiveEmisCode() ?: SchoolDefaults.EMIS_CODE
-                        Text(
-                            text = "Code: $displayCode • EMIS: $emis • $selectedYear",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("govt_portal_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = strings.backButton
-                        )
-                    }
-                },
-                actions = {
-                    if (isAdmin && missingPresetFields.isNotEmpty()) {
-                        IconButton(
-                            onClick = { onSyncPresetFields(missingPresetFields) },
-                            enabled = !isSaving,
-                            modifier = Modifier.testTag("govt_sync_fields_action")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Sync,
-                                contentDescription = "Sync Govt Portal Fields"
+            if (!isBrowserMode) {
+                CenterAlignedTopAppBar(
+                    title = {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = strings.menuGovtPortal,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val displayCode = workspace?.effectiveDisplaySchoolCode() ?: SchoolDefaults.SCHOOL_CODE
+                            val emis = workspace?.effectiveEmisCode() ?: SchoolDefaults.EMIS_CODE
+                            Text(
+                                text = "Code: $displayCode • EMIS: $emis • $selectedYear",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
                             )
                         }
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("govt_portal_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = strings.backButton
+                            )
+                        }
+                    },
+                    actions = {
+                        if (isAdmin && missingPresetFields.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onSyncPresetFields(missingPresetFields) },
+                                enabled = !isSaving,
+                                modifier = Modifier.testTag("govt_sync_fields_action")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Sync,
+                                    contentDescription = "Sync Govt Portal Fields"
+                                )
+                            }
+                        }
                     }
-                }
-            )
+                )
+            }
         }
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .then(if (isBrowserMode) Modifier else Modifier.padding(horizontal = 14.dp)),
+            verticalArrangement = Arrangement.spacedBy(if (isBrowserMode) 0.dp else 10.dp)
         ) {
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                val modes = listOf(
-                    if (isBangla) "প্রস্তুতি ও এক্সপোর্ট" else "Readiness & Export",
-                    if (isBangla) "পোর্টাল ব্রাউজার" else "Portal Browser"
-                )
-                modes.forEachIndexed { idx, label ->
-                    SegmentedButton(
-                        selected = activeModeIdx == idx,
-                        onClick = { activeModeIdx = idx },
-                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
-                        modifier = Modifier.testTag("govt_mode_tab_$idx")
-                    ) {
-                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!isBrowserMode) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    val modes = listOf(
+                        if (isBangla) "প্রস্তুতি ও এক্সপোর্ট" else "Readiness & Export",
+                        if (isBangla) "পোর্টাল ব্রাউজার" else "Portal Browser"
+                    )
+                    modes.forEachIndexed { idx, label ->
+                        SegmentedButton(
+                            selected = activeModeIdx == idx,
+                            onClick = { activeModeIdx = idx },
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+                            modifier = Modifier.testTag("govt_mode_tab_$idx")
+                        ) {
+                            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
-            }
 
-            // Portal Type & Class filter strip
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                GovtPortalType.entries.forEach { portal ->
+                // Portal Type & Class filter strip
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GovtPortalType.entries.forEach { portal ->
+                        FilterChip(
+                            selected = activePortal == portal,
+                            onClick = {
+                                activePortal = portal
+                                if (portal == GovtPortalType.PRIMARY_SCHOLARSHIP && selectedClass == null) {
+                                    selectedClass = "Class 5"
+                                }
+                            },
+                            label = { Text(portal.label(isBangla), fontWeight = FontWeight.SemiBold) },
+                            modifier = Modifier.testTag("govt_portal_type_${portal.key}")
+                        )
+                    }
                     FilterChip(
-                        selected = activePortal == portal,
-                        onClick = {
-                            activePortal = portal
-                            if (portal == GovtPortalType.PRIMARY_SCHOLARSHIP && selectedClass == null) {
-                                selectedClass = "Class 5"
-                            }
-                        },
-                        label = { Text(portal.label(isBangla), fontWeight = FontWeight.SemiBold) },
-                        modifier = Modifier.testTag("govt_portal_type_${portal.key}")
+                        selected = selectedClass == null,
+                        onClick = { selectedClass = null },
+                        label = { Text(if (isBangla) "সকল শ্রেণি" else "All Classes") }
                     )
-                }
-                FilterChip(
-                    selected = selectedClass == null,
-                    onClick = { selectedClass = null },
-                    label = { Text(if (isBangla) "সকল শ্রেণি" else "All Classes") }
-                )
-                ClassLevels.ALL.forEach { cls ->
-                    FilterChip(
-                        selected = selectedClass == cls,
-                        onClick = { selectedClass = if (selectedClass == cls) null else cls },
-                        label = { Text(strings.localizeClass(cls)) }
-                    )
+                    ClassLevels.ALL.forEach { cls ->
+                        FilterChip(
+                            selected = selectedClass == cls,
+                            onClick = { selectedClass = if (selectedClass == cls) null else cls },
+                            label = { Text(strings.localizeClass(cls)) }
+                        )
+                    }
                 }
             }
 
@@ -442,6 +488,52 @@ fun GovtPortalScreen(
                     contentPadding = PaddingValues(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (isAdmin) {
+                        item(key = "custom_portals_admin_card") {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Public,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (isBangla) "কাস্টম ওয়েবসাইট ম্যানেজার (${customGovtPortals.size}টি)" else "Custom Portal Websites (${customGovtPortals.size})",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (isBangla) "যেকোনো সরকারি বা শিক্ষা ওয়েবসাইট সেভ করুন — অটো-পূরণ ও কপি চিপসহ ব্রাউজারে খুলবে।"
+                                            else "Add any govt/education URL so it opens inside the full-screen browser with Auto-Fill.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { showCustomPortalManager = true },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("govt_manage_websites_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (isBangla) "ম্যানেজ" else "Manage", maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (isAdmin && missingPresetFields.isNotEmpty()) {
                         item {
                             Card(
@@ -825,12 +917,18 @@ fun GovtPortalScreen(
                     portal = activePortal,
                     workspace = workspace,
                     customFields = customFields,
+                    customGovtPortals = customGovtPortals,
+                    isAdmin = isAdmin,
+                    requestedUrl = requestedPortalUrl,
+                    requestedUrlNonce = requestedPortalNonce,
                     examConfigs = examConfigs,
                     attendanceLogs = attendanceLogs,
                     student = activeStudent,
+                    browserStudents = browserStudents,
                     studentIndex = currentIdx,
                     totalStudents = browserStudents.size,
                     isBangla = isBangla,
+                    onSelectStudent = { picked -> activeBrowserStudentId = picked.id },
                     onPrevStudent = {
                         if (browserStudents.isNotEmpty()) {
                             val next = (currentIdx - 1 + browserStudents.size) % browserStudents.size
@@ -851,6 +949,8 @@ fun GovtPortalScreen(
                             Toast.makeText(context, "$label is empty for this student.", Toast.LENGTH_SHORT).show()
                         }
                     },
+                    onExitBrowser = { activeModeIdx = 0 },
+                    onOpenWebsiteManager = { showCustomPortalManager = true },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -993,6 +1093,7 @@ fun GovtPortalScreen(
         QuickFillGovtStudentDialog(
             student = editingStu,
             customFields = customFields,
+            customDropdownOptions = customDropdownOptions,
             isBangla = isBangla,
             isSaving = isSaving,
             onDismiss = { editingStudentForPortal = null },
@@ -1001,6 +1102,23 @@ fun GovtPortalScreen(
                     editingStudentForPortal = null
                 }
             }
+        )
+    }
+
+    if (showCustomPortalManager) {
+        CustomWebsiteManagerDialog(
+            portals = customGovtPortals,
+            isAdmin = isAdmin,
+            isBangla = isBangla,
+            onSavePortal = onUpsertCustomPortal,
+            onDeletePortal = onDeleteCustomPortal,
+            onOpenInBrowser = { targetUrl ->
+                showCustomPortalManager = false
+                requestedPortalUrl = targetUrl
+                requestedPortalNonce += 1
+                activeModeIdx = 1
+            },
+            onDismiss = { showCustomPortalManager = false }
         )
     }
 }
@@ -1307,6 +1425,7 @@ private fun GovtStudentReadinessCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun GovtPortalBrowserPane(
@@ -1314,15 +1433,23 @@ private fun GovtPortalBrowserPane(
     portal: GovtPortalType,
     workspace: SchoolWorkspace?,
     customFields: List<CustomFieldDef>,
+    customGovtPortals: List<CustomGovtPortal> = emptyList(),
+    isAdmin: Boolean = false,
+    requestedUrl: String? = null,
+    requestedUrlNonce: Int = 0,
     examConfigs: List<ExamTermConfig> = ExamDefaults.defaultThreeExams(),
     attendanceLogs: List<AttendanceLog> = emptyList(),
     student: StudentRecord?,
+    browserStudents: List<StudentRecord> = emptyList(),
     studentIndex: Int,
     totalStudents: Int,
     isBangla: Boolean,
+    onSelectStudent: (StudentRecord) -> Unit = {},
     onPrevStudent: () -> Unit,
     onNextStudent: () -> Unit,
     onCopyValue: (label: String, value: String) -> Unit,
+    onExitBrowser: () -> Unit = {},
+    onOpenWebsiteManager: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1332,6 +1459,23 @@ private fun GovtPortalBrowserPane(
     var activeLoadUrl by rememberSaveable(portal) { mutableStateOf(portal.defaultUrl) }
     var isLoadingPage by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var webViewInstanceNonce by remember { mutableIntStateOf(0) }
+    var useSoftwareWebLayer by remember { mutableStateOf(false) }
+    var rendererCrashCount by remember { mutableIntStateOf(0) }
+    var showRendererCrashCard by remember { mutableStateOf(false) }
+
+    var isTopBarVisible by remember { mutableStateOf(true) }
+    var showDataPhotoSheet by remember { mutableStateOf(false) }
+    var showPortalSwitcherSheet by remember { mutableStateOf(false) }
+
+    BackHandler {
+        when {
+            showDataPhotoSheet -> showDataPhotoSheet = false
+            showPortalSwitcherSheet -> showPortalSwitcherSheet = false
+            webViewRef?.canGoBack() == true -> webViewRef?.goBack()
+            else -> onExitBrowser()
+        }
+    }
 
     val detectedPreset = remember(urlInput, portal) {
         PortalPhotoAdapter.detectPortalPhotoPreset(urlInput, portal)
@@ -1344,7 +1488,6 @@ private fun GovtPortalBrowserPane(
     var adaptedPhoto by remember(student?.id, effectiveSchoolId) { mutableStateOf<AdaptedPortalPhoto?>(null) }
     var readyPortalPhotoUri by remember(student?.id, effectiveSchoolId) { mutableStateOf<Uri?>(null) }
     var isSavingAdaptedPhoto by remember { mutableStateOf(false) }
-    var adapterExpanded by rememberSaveable { mutableStateOf(true) }
 
     var pendingFilePathCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var showWebFileChooserDialog by remember { mutableStateOf(false) }
@@ -1467,388 +1610,778 @@ private fun GovtPortalBrowserPane(
         onDispose {
             pendingFilePathCallback?.onReceiveValue(null)
             pendingFilePathCallback = null
-            webViewRef?.stopLoading()
-            webViewRef?.destroy()
+            runCatching {
+                webViewRef?.stopLoading()
+                (webViewRef?.parent as? ViewGroup)?.removeView(webViewRef)
+                webViewRef?.destroy()
+            }
             webViewRef = null
         }
     }
 
     val safeNavigate: (String) -> Unit = { raw ->
-        val trimmed = raw.trim()
-        val withScheme = if (trimmed.startsWith("https://", true) || trimmed.startsWith("http://", true)) {
-            trimmed
+        val sanitized = CustomGovtPortal.sanitizePortalUrl(raw)
+        if (sanitized.isNotBlank()) {
+            urlInput = sanitized
+            activeLoadUrl = sanitized
+            isTopBarVisible = true
+            webViewRef?.loadUrl(sanitized)
         } else {
-            "https://$trimmed"
+            Toast.makeText(
+                context,
+                if (isBangla) "সঠিক https:// ওয়েবসাইট ঠিকানা দিন।" else "Enter a valid https:// website URL.",
+                Toast.LENGTH_SHORT
+            ).show()
         }
-        if (withScheme.startsWith("https://", true) || withScheme.startsWith("http://", true)) {
-            urlInput = withScheme
-            activeLoadUrl = withScheme
-            webViewRef?.loadUrl(withScheme)
+    }
+
+    LaunchedEffect(requestedUrlNonce) {
+        val target = requestedUrl?.trim().orEmpty()
+        if (requestedUrlNonce > 0 && target.isNotBlank()) {
+            safeNavigate(target)
+        }
+    }
+
+    val triggerAutoFill: () -> Unit = {
+        val activeStu = student
+        val wv = webViewRef
+        if (activeStu != null && wv != null) {
+            val script = GovtPortalHelper.buildAutoFillScript(
+                student = activeStu,
+                workspace = workspace,
+                existingCustomFields = customFields,
+                examConfigs = examConfigs,
+                attendanceLogs = attendanceLogs
+            )
+            wv.evaluateJavascript(script) { rawRes ->
+                val count = rawRes?.toIntOrNull() ?: 0
+                val msg = if (count > 0) {
+                    if (isBangla) "${activeStu.primaryName()}-এর $count টি ঘর স্বয়ংক্রিয়ভাবে পূরণ হয়েছে!"
+                    else "Auto-filled $count form field(s) for ${activeStu.primaryName()}!"
+                } else {
+                    if (isBangla) "দৃশ্যমান মিল পাওয়া যায়নি — 📋 ডেটা ও ছবি বাটন থেকে ১-ট্যাপে কপি করুন।"
+                    else "No matching visible fields found — tap 📋 Data & Photo to copy fields."
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
     Column(
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
     ) {
-        // Active Student Switcher + Auto-Fill trigger
-        if (student != null) {
+        AnimatedVisibility(
+            visible = isTopBarVisible,
+            enter = slideInVertically { -it } + fadeIn(),
+            exit = slideOutVertically { -it } + fadeOut()
+        ) {
             Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 3.dp,
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("govt_browser_compact_topbar")
+            ) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .padding(horizontal = 2.dp)
+                ) {
+                    val isWideBar = maxWidth >= 540.dp
+                    val isMediumBar = maxWidth >= 420.dp
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        IconButton(
+                            onClick = onExitBrowser,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("govt_browser_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = if (isBangla) "ফিরে যান" else "Back",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        if (student != null) {
+                            IconButton(
+                                onClick = onPrevStudent,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("govt_browser_prev_student")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronLeft,
+                                    contentDescription = if (isBangla) "পূর্ববর্তী শিক্ষার্থী" else "Previous Student",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Text(
+                                text = "${student.primaryName()} (${student.rollNumber.ifBlank { "-" }})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = onNextStudent,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("govt_browser_next_student")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = if (isBangla) "পরবর্তী শিক্ষার্থী" else "Next Student",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = triggerAutoFill,
+                                contentPadding = PaddingValues(horizontal = if (isWideBar) 10.dp else 6.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .widthIn(min = 48.dp)
+                                    .testTag("govt_webview_autofill_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoFixHigh,
+                                    contentDescription = if (isBangla) "অটো-পূরণ" else "Auto-Fill",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                if (isWideBar) {
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (isBangla) "অটো-পূরণ" else "Auto-Fill",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                } else if (isMediumBar) {
+                                    Spacer(Modifier.width(2.dp))
+                                    Text(
+                                        text = if (isBangla) "অটো" else "Fill",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = { showDataPhotoSheet = true },
+                                contentPadding = PaddingValues(horizontal = if (isWideBar) 10.dp else 6.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .widthIn(min = 48.dp)
+                                    .testTag("govt_browser_data_photo_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = if (isBangla) "ডেটা ও ছবি" else "Data & Photo",
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                if (isWideBar) {
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (isBangla) "ডেটা ও ছবি ▾" else "Data & Photo ▾",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = portal.label(isBangla),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        FilledTonalButton(
+                            onClick = { showPortalSwitcherSheet = true },
+                            contentPadding = PaddingValues(horizontal = if (isWideBar) 10.dp else 6.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .widthIn(min = 48.dp)
+                                .testTag("govt_browser_portals_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Public,
+                                contentDescription = if (isBangla) "পোর্টাল" else "Portals",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            if (isWideBar) {
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (isBangla) "পোর্টাল ▾" else "Portals ▾",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isLoadingPage) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            val isTabletBrowserSplit = maxWidth >= 600.dp && student != null
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (isTabletBrowserSplit && student != null) {
+                    val activeAdapted = adaptedPhoto
+                    val activeMaxKb = PortalPhotoAdapter.effectiveMaxKb(detectedPreset, selectedSizeLimit)
+                    val resolvedSide = remember(student, customFields) {
+                        GovtPortalHelper.PRESET_FIELDS.associate { it.id to GovtPortalHelper.resolveFieldValue(student, it, customFields) }
+                    }
+                    val dobSide = remember(student.dateOfBirth) {
+                        GovtPortalHelper.formatDobForPortals(student.dateOfBirth)
+                    }
+                    val phoneSide = GovtPortalHelper.normalizeBdPhone11(
+                        resolvedSide["cf_govt_mfs_number"].orEmpty().ifBlank { student.guardianPhone }
+                    )
+                    val sideCopyItems = listOfNotNull(
+                        student.uniqueStudentId.takeIf { it.isNotBlank() }?.let { "ID" to it },
+                        "Name EN" to student.studentNameEn.ifBlank { student.primaryName() },
+                        "Name BN" to student.studentNameBn,
+                        "Roll" to student.rollNumber,
+                        "BRN" to GovtPortalHelper.cleanDigits(resolvedSide["cf_govt_brn"].orEmpty()),
+                        "DOB" to dobSide.ddMmYyyy,
+                        "DOB ISO" to dobSide.yyyyMmDd,
+                        "Father" to student.fatherNameEn,
+                        "Father NID" to GovtPortalHelper.cleanDigits(resolvedSide["cf_govt_father_nid"].orEmpty()),
+                        "Mother" to student.motherNameEn,
+                        "Mother NID" to GovtPortalHelper.cleanDigits(resolvedSide["cf_govt_mother_nid"].orEmpty()),
+                        "Phone" to phoneSide,
+                        "MFS" to resolvedSide["cf_govt_mfs_provider"].orEmpty(),
+                        "Address" to student.effectiveAddress()
+                    )
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier
+                            .width(292.dp)
+                            .fillMaxSize()
+                            .testTag("govt_browser_tablet_side_pane")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (isBangla) "ট্যাবলেট সহকারী প্যানেল" else "Tablet Form Side-Panel",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (browserStudents.size > 1) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    browserStudents.take(40).forEach { candidate ->
+                                        val isCur = candidate.id == student.id
+                                        FilterChip(
+                                            selected = isCur,
+                                            onClick = { onSelectStudent(candidate) },
+                                            label = {
+                                                Text(
+                                                    text = "${candidate.rollNumber}. ${candidate.primaryName().take(10)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            if (activeAdapted != null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Image(
+                                        bitmap = activeAdapted.previewBitmap,
+                                        contentDescription = "Adapted photo",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${activeAdapted.width}×${activeAdapted.height} • ${activeAdapted.sizeKbRounded} KB (<$activeMaxKb KB)",
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            saveCurrentAdaptedPhoto {
+                                                Toast.makeText(context, "Portal photo saved.", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        enabled = !isSavingAdaptedPhoto,
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text(if (isBangla) "সেভ" else "Save", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                            HorizontalDivider()
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                sideCopyItems.forEach { (label, value) ->
+                                    AssistChip(
+                                        onClick = { onCopyValue(label, value) },
+                                        label = {
+                                            Text(
+                                                text = "$label: ${value.ifBlank { "—" }.take(18)}",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                ) {
+                    if (showRendererCrashCard) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(20.dp),
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(20.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = if (isBangla) "পোর্টাল ব্রাউজার রেন্ডারার বন্ধ হয়েছে" else "Portal Web Renderer Stopped",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = if (isBangla) {
+                                        "কম র‍্যাম বা গ্রাফিক্সের কারণে ওয়েব পেজটি রিসেট করতে হবে। শিক্ষার্থীর সব তথ্য নিরাপদ আছে।"
+                                    } else {
+                                        "Low memory or GPU renderer interruption occurred. Student records are safe — reload using software safe mode or open in external browser."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.height(16.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(
+                                        onClick = {
+                                            useSoftwareWebLayer = true
+                                            rendererCrashCount = 0
+                                            showRendererCrashCard = false
+                                            webViewInstanceNonce++
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (isBangla) "পুনরায় লোড" else "Reload Portal")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val clean = CustomGovtPortal.sanitizePortalUrl(activeLoadUrl)
+                                            if (clean.isNotBlank()) {
+                                                runCatching {
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(clean)))
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (isBangla) "ক্রোমে খুলুন" else "Open External")
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        key(webViewInstanceNonce) {
+                            AndroidView(
+                                modifier = Modifier.fillMaxSize(),
+                                factory = { ctx ->
+                                    WebView(ctx).apply {
+                                        setLayerType(
+                                            if (useSoftwareWebLayer) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_HARDWARE,
+                                            null
+                                        )
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                            setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
+                                        }
+                                        settings.javaScriptEnabled = true
+                                        settings.domStorageEnabled = true
+                                        settings.allowFileAccess = false
+                                        settings.allowContentAccess = true
+                                        settings.builtInZoomControls = true
+                                        settings.displayZoomControls = false
+                                        settings.cacheMode = WebSettings.LOAD_DEFAULT
+                                        settings.useWideViewPort = true
+                                        settings.loadWithOverviewMode = true
+                                        setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+                                            val dy = scrollY - oldScrollY
+                                            if (dy > 18 && scrollY > 40 && isTopBarVisible) {
+                                                isTopBarVisible = false
+                                            } else if ((dy < -10 || scrollY <= 8) && !isTopBarVisible) {
+                                                isTopBarVisible = true
+                                            }
+                                        }
+                                        webChromeClient = object : WebChromeClient() {
+                                            override fun onShowFileChooser(
+                                                webView: WebView?,
+                                                filePathCallback: ValueCallback<Array<Uri>>?,
+                                                fileChooserParams: FileChooserParams?
+                                            ): Boolean {
+                                                if (filePathCallback == null) return false
+                                                pendingFilePathCallback?.onReceiveValue(null)
+                                                pendingFilePathCallback = filePathCallback
+                                                if (latestAdaptedPhoto != null && latestStudent != null) {
+                                                    showWebFileChooserDialog = true
+                                                } else {
+                                                    val launched = runCatching {
+                                                        deviceFilePickerLauncher.launch("image/*")
+                                                    }.isSuccess
+                                                    if (!launched) {
+                                                        pendingFilePathCallback?.onReceiveValue(null)
+                                                        pendingFilePathCallback = null
+                                                    }
+                                                }
+                                                return true
+                                            }
+                                        }
+                                        webViewClient = object : WebViewClient() {
+                                            override fun shouldOverrideUrlLoading(
+                                                view: WebView?,
+                                                request: WebResourceRequest?
+                                            ): Boolean {
+                                                val target = request?.url?.toString().orEmpty()
+                                                val scheme = request?.url?.scheme?.lowercase().orEmpty()
+                                                return (scheme != "http" && scheme != "https") || target.isBlank()
+                                            }
+
+                                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                                isLoadingPage = true
+                                                isTopBarVisible = true
+                                                if (!url.isNullOrBlank()) urlInput = url
+                                            }
+
+                                            override fun onPageFinished(view: WebView?, url: String?) {
+                                                isLoadingPage = false
+                                                isTopBarVisible = true
+                                                if (!url.isNullOrBlank()) urlInput = url
+                                            }
+
+                                            override fun onRenderProcessGone(
+                                                view: WebView?,
+                                                detail: RenderProcessGoneDetail?
+                                            ): Boolean {
+                                                isLoadingPage = false
+                                                runCatching {
+                                                    view?.stopLoading()
+                                                    (view?.parent as? ViewGroup)?.removeView(view)
+                                                    view?.destroy()
+                                                }
+                                                if (webViewRef === view) {
+                                                    webViewRef = null
+                                                }
+                                                rendererCrashCount++
+                                                if (rendererCrashCount <= 1) {
+                                                    useSoftwareWebLayer = true
+                                                    webViewInstanceNonce++
+                                                } else {
+                                                    showRendererCrashCard = true
+                                                }
+                                                return true
+                                            }
+                                        }
+                                        loadUrl(activeLoadUrl)
+                                        webViewRef = this
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !isTopBarVisible && !showRendererCrashCard,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 6.dp, end = 6.dp)
+                    ) {
+                        Surface(
+                            onClick = { isTopBarVisible = true },
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+                            shape = CircleShape,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("govt_browser_reveal_topbar_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = if (isBangla) "টুলবার দেখান" else "Show Browser Bar",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDataPhotoSheet && student != null) {
+        val activeAdapted = adaptedPhoto
+        val activeMaxKb = PortalPhotoAdapter.effectiveMaxKb(detectedPreset, selectedSizeLimit)
+        val resolved = remember(student, customFields) {
+            GovtPortalHelper.PRESET_FIELDS.associate { it.id to GovtPortalHelper.resolveFieldValue(student, it, customFields) }
+        }
+        val scholarshipEval = remember(student, examConfigs, attendanceLogs) {
+            GovtPortalHelper.evaluateScholarshipCandidate(student, attendanceLogs, examConfigs)
+        }
+        val dobFormats = remember(student.dateOfBirth) {
+            GovtPortalHelper.formatDobForPortals(student.dateOfBirth)
+        }
+        val phoneVal = GovtPortalHelper.normalizeBdPhone11(
+            resolved["cf_govt_mfs_number"].orEmpty().ifBlank { student.guardianPhone }
+        )
+        val copyItems = listOfNotNull(
+            student.uniqueStudentId.takeIf { it.isNotBlank() }?.let { "Unique ID" to it },
+            resolved["cf_govt_uid"].orEmpty().takeIf { it.isNotBlank() }?.let { "CRVS UID" to it },
+            "Name EN" to student.studentNameEn.ifBlank { student.primaryName() },
+            "Name BN" to student.studentNameBn,
+            student.shiftLabel().takeIf { it.isNotBlank() }?.let { "Shift" to it },
+            "Roll" to student.rollNumber,
+            "BRN" to GovtPortalHelper.cleanDigits(resolved["cf_govt_brn"].orEmpty()),
+            "DOB (DD-MM-YYYY)" to dobFormats.ddMmYyyy,
+            "DOB (YYYY-MM-DD)" to dobFormats.yyyyMmDd,
+            "Gender" to resolved["cf_govt_gender"].orEmpty(),
+            "Religion" to resolved["cf_govt_religion"].orEmpty(),
+            "Blood" to resolved["cf_govt_blood_group"].orEmpty(),
+            "Father" to student.fatherNameEn,
+            resolved["cf_govt_father_name_bn"].orEmpty().takeIf { it.isNotBlank() }?.let { "Father BN" to it },
+            "Father NID" to GovtPortalHelper.cleanDigits(resolved["cf_govt_father_nid"].orEmpty()),
+            "Mother" to student.motherNameEn,
+            resolved["cf_govt_mother_name_bn"].orEmpty().takeIf { it.isNotBlank() }?.let { "Mother BN" to it },
+            "Mother NID" to GovtPortalHelper.cleanDigits(resolved["cf_govt_mother_nid"].orEmpty()),
+            resolved["cf_govt_guardian_name"].orEmpty().takeIf { it.isNotBlank() }?.let { "Guardian" to it },
+            resolved["cf_govt_guardian_relation"].orEmpty().takeIf { it.isNotBlank() }?.let { "Relation" to it },
+            "Phone/MFS" to phoneVal,
+            "MFS Provider" to resolved["cf_govt_mfs_provider"].orEmpty(),
+            "MFS NID Owner" to resolved["cf_govt_mfs_nid_owner"].orEmpty(),
+            if (scholarshipEval.hasExamData) "Total Marks" to ExamResultCalculator.formatMark(scholarshipEval.totalObtained) else null,
+            if (scholarshipEval.hasExamData) "Exam %" to "${scholarshipEval.examPct}%" else null,
+            "Attendance %" to "${scholarshipEval.attendancePct}%",
+            "Address" to student.effectiveAddress(),
+            "School Code" to (workspace?.effectiveDisplaySchoolCode() ?: SchoolDefaults.SCHOOL_CODE),
+            "EMIS" to (workspace?.effectiveEmisCode() ?: SchoolDefaults.EMIS_CODE)
+        )
+
+        ModalBottomSheet(
+            onDismissRequest = { showDataPhotoSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    IconButton(onClick = onPrevStudent, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Previous Student")
-                    }
                     Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = student.combinedDisplayName(),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             text = "${student.classLevel} • Roll ${student.rollNumber} (${studentIndex + 1}/$totalStudents)",
                             fontFamily = JetBrainsMonoFontFamily,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        Text(
-                            text = student.combinedDisplayName(),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
-                    IconButton(onClick = onNextStudent, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Next Student")
-                    }
-                    Button(
+                    FilledTonalButton(
                         onClick = {
-                            val script = GovtPortalHelper.buildAutoFillScript(
-                                student = student,
-                                workspace = workspace,
-                                existingCustomFields = customFields,
-                                examConfigs = examConfigs,
-                                attendanceLogs = attendanceLogs
-                            )
-                            val wv = webViewRef
-                            if (wv != null) {
-                                wv.evaluateJavascript(script) { rawRes ->
-                                    val count = rawRes?.toIntOrNull() ?: 0
-                                    val msg = if (count > 0) {
-                                        "Auto-filled $count form field(s) for ${student.primaryName()}!"
-                                    } else {
-                                        "No matching visible fields found on this page — use the Copy chips below."
-                                    }
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            }
+                            showDataPhotoSheet = false
+                            triggerAutoFill()
                         },
-                        modifier = Modifier.testTag("govt_webview_autofill_button")
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(if (isBangla) "অটো-পূরণ" else "Auto-Fill", maxLines = 1)
                     }
                 }
-            }
 
-            // 1-Tap Copy Chips Strip
-            val resolved = remember(student, customFields) {
-                GovtPortalHelper.PRESET_FIELDS.associate { it.id to GovtPortalHelper.resolveFieldValue(student, it, customFields) }
-            }
-            val scholarshipEval = remember(student, examConfigs, attendanceLogs) {
-                GovtPortalHelper.evaluateScholarshipCandidate(student, attendanceLogs, examConfigs)
-            }
-            val dobFormats = remember(student.dateOfBirth) {
-                GovtPortalHelper.formatDobForPortals(student.dateOfBirth)
-            }
-            val phoneVal = GovtPortalHelper.normalizeBdPhone11(
-                resolved["cf_govt_mfs_number"].orEmpty().ifBlank { student.guardianPhone }
-            )
-            val copyItems = listOfNotNull(
-                student.uniqueStudentId.takeIf { it.isNotBlank() }?.let { "Unique ID" to it },
-                "Name EN" to student.studentNameEn.ifBlank { student.primaryName() },
-                "Name BN" to student.studentNameBn,
-                "Roll" to student.rollNumber,
-                "BRN" to GovtPortalHelper.cleanDigits(resolved["cf_govt_brn"].orEmpty()),
-                "DOB (DD-MM-YYYY)" to dobFormats.ddMmYyyy,
-                "DOB (YYYY-MM-DD)" to dobFormats.yyyyMmDd,
-                "Father" to student.fatherNameEn,
-                "Father NID" to GovtPortalHelper.cleanDigits(resolved["cf_govt_father_nid"].orEmpty()),
-                "Mother" to student.motherNameEn,
-                "Mother NID" to GovtPortalHelper.cleanDigits(resolved["cf_govt_mother_nid"].orEmpty()),
-                "Phone/MFS" to phoneVal,
-                "Gender" to resolved["cf_govt_gender"].orEmpty(),
-                "Religion" to resolved["cf_govt_religion"].orEmpty(),
-                "Blood" to resolved["cf_govt_blood_group"].orEmpty(),
-                if (scholarshipEval.hasExamData) "Total Marks" to ExamResultCalculator.formatMark(scholarshipEval.totalObtained) else null,
-                if (scholarshipEval.hasExamData) "Exam %" to "${scholarshipEval.examPct}%" else null,
-                "Attendance %" to "${scholarshipEval.attendancePct}%",
-                "Address" to student.effectiveAddress(),
-                "School Code" to (workspace?.effectiveDisplaySchoolCode() ?: SchoolDefaults.SCHOOL_CODE),
-                "EMIS" to (workspace?.effectiveEmisCode() ?: SchoolDefaults.EMIS_CODE)
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                AssistChip(
-                    onClick = {
-                        val currentAdapted = adaptedPhoto
-                        if (currentAdapted != null) {
-                            saveCurrentAdaptedPhoto {
-                                Toast.makeText(
-                                    context,
-                                    if (isBangla) {
-                                        "পোর্টালের ছবি (${currentAdapted.width}×${currentAdapted.height}, ${currentAdapted.sizeKbRounded} KB) Pictures/MySchool_Portals-এ সেভ হয়েছে!"
-                                    } else {
-                                        "Portal photo (${currentAdapted.width}×${currentAdapted.height}, ${currentAdapted.sizeKbRounded} KB) saved to Pictures/MySchool_Portals!"
-                                    },
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        } else {
-                            scope.launch {
-                                val bytes = withContext(Dispatchers.IO) {
-                                    LocalPhotoStore.ensureStudentPhotoBytesAsync(context, effectiveSchoolId, student)
-                                }
-                                if (bytes == null || bytes.isEmpty()) {
-                                    Toast.makeText(
-                                        context,
-                                        if (isBangla) "এই শিক্ষার্থীর কোনো ছবি পাওয়া যায়নি।" else "No photo recorded for this student yet.",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                } else {
-                                    val res = withContext(Dispatchers.IO) {
-                                        GoogleDrivePhotoService.savePortalPhotoToDevicePictures(context, student, bytes)
+                // Dynamic Portal Photo Adapter inside Sheet
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("portal_photo_adapter_bar")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                                    .background(
+                                        activeAdapted?.bgMode?.bgArgb?.let { Color(it) }
+                                            ?: MaterialTheme.colorScheme.surfaceContainerHighest
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                when {
+                                    isLoadingPhotoSession -> {
+                                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                                     }
-                                    res.onSuccess { uri ->
-                                        readyPortalPhotoUri = uri
+                                    activeAdapted != null -> {
+                                        Image(
+                                            bitmap = activeAdapted.previewBitmap,
+                                            contentDescription = "Adapted portal photo preview",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    else -> {
+                                        Icon(
+                                            Icons.Rounded.PhotoCamera,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                val siteTitle = if (isBangla) detectedPreset.siteLabelBn else detectedPreset.siteLabelEn
+                                Text(
+                                    text = if (activeAdapted != null) {
+                                        "$siteTitle • ${activeAdapted.width}×${activeAdapted.height} • ${activeAdapted.sizeKbRounded} KB (<$activeMaxKb KB)"
+                                    } else {
+                                        "$siteTitle Auto (${detectedPreset.defaultDimension.width}×${detectedPreset.defaultDimension.height} • <$activeMaxKb KB)"
+                                    },
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = when {
+                                        isLoadingPhotoSession -> if (isBangla) "ছবি প্রস্তুত হচ্ছে…" else "Preparing portal photo…"
+                                        readyPortalPhotoUri != null -> if (isBangla) "Pictures/MySchool_Portals-এ সেভ হয়েছে" else "Saved to MySchool_Portals • Ready"
+                                        activeAdapted != null -> if (isBangla) "১ ক্লিকে ব্যাকগ্রাউন্ড/সাইজ বদলান বা সেভ করুন" else "Switch background/size or Save"
+                                        else -> if (isBangla) "এই শিক্ষার্থীর ছবি প্রোফাইল থেকে যোগ করুন" else "No student photo saved yet"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (readyPortalPhotoUri != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    saveCurrentAdaptedPhoto {
+                                        val savedInfo = activeAdapted?.let { "${it.width}×${it.height}, ${it.sizeKbRounded} KB" } ?: ""
                                         Toast.makeText(
                                             context,
-                                            if (isBangla) "পোর্টালের ছবি (≤১০০ KB) Pictures/MySchool_Portals ফোল্ডারে সেভ হয়েছে!"
-                                            else "Portal photo (≤100 KB) saved to Pictures/MySchool_Portals!",
+                                            if (isBangla) "সেভ হয়েছে ($savedInfo) — ওয়েবসাইটে আপলোডের সময় সরাসরি যুক্ত করতে পারবেন।"
+                                            else "Saved ($savedInfo) — ready to auto-attach on portal upload!",
                                             Toast.LENGTH_LONG
                                         ).show()
-                                    }.onFailure { err ->
-                                        Toast.makeText(
-                                            context,
-                                            err.message ?: "Could not save portal photo.",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
                                     }
-                                }
-                            }
-                        }
-                    },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(14.dp))
-                    },
-                    label = {
-                        val currentAdapted = adaptedPhoto
-                        Text(
-                            if (currentAdapted != null) {
-                                "${currentAdapted.width}×${currentAdapted.height} (${currentAdapted.sizeKbRounded} KB)"
-                            } else if (isBangla) "পোর্টাল ছবি" else "Save Portal Photo",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    },
-                    modifier = Modifier.testTag("govt_save_portal_photo_chip")
-                )
-                copyItems.forEach { (label, valStr) ->
-                    AssistChip(
-                        onClick = { onCopyValue(label, valStr) },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                        },
-                        label = {
-                            val preview = if (valStr.isBlank()) "—" else valStr.take(14)
-                            Text("$label: $preview", style = MaterialTheme.typography.labelSmall)
-                        }
-                    )
-                }
-            }
-        }
-
-        // URL Bar + Official Portal Presets
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = urlInput,
-                onValueChange = { urlInput = it },
-                label = { Text("Portal URL (https://...)") },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            FilledTonalButton(
-                onClick = { safeNavigate(urlInput) },
-                modifier = Modifier.height(50.dp)
-            ) {
-                Icon(Icons.Rounded.Public, contentDescription = "Open URL", modifier = Modifier.size(18.dp))
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            AssistChip(
-                onClick = { safeNavigate(GovtPortalType.STIPEND.defaultUrl) },
-                label = { Text("PESMIS Stipend") }
-            )
-            AssistChip(
-                onClick = { safeNavigate(GovtPortalType.CUB_SCOUT.defaultUrl) },
-                label = { Text("BD Scouts Portal") }
-            )
-            AssistChip(
-                onClick = { safeNavigate(GovtPortalType.PRIMARY_SCHOLARSHIP.defaultUrl) },
-                label = { Text("DPE Scholarship") }
-            )
-            AssistChip(
-                onClick = { safeNavigate(GovtPortalHelper.IPEMIS_URL) },
-                label = { Text("IPEMIS") }
-            )
-            AssistChip(
-                onClick = { safeNavigate(GovtPortalHelper.BIRTH_VERIFY_URL) },
-                label = { Text("BDRIS Birth Verify") }
-            )
-        }
-
-        if (student != null) {
-            val activeAdapted = adaptedPhoto
-            val activeMaxKb = PortalPhotoAdapter.effectiveMaxKb(detectedPreset, selectedSizeLimit)
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("portal_photo_adapter_bar")
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                                .background(
-                                    activeAdapted?.bgMode?.bgArgb?.let { Color(it) }
-                                        ?: MaterialTheme.colorScheme.surfaceContainerHighest
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            when {
-                                isLoadingPhotoSession -> {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                }
-                                activeAdapted != null -> {
-                                    Image(
-                                        bitmap = activeAdapted.previewBitmap,
-                                        contentDescription = "Adapted portal photo preview",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                                else -> {
-                                    Icon(
-                                        Icons.Rounded.PhotoCamera,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            val siteTitle = if (isBangla) detectedPreset.siteLabelBn else detectedPreset.siteLabelEn
-                            Text(
-                                text = if (activeAdapted != null) {
-                                    "$siteTitle • ${activeAdapted.width}×${activeAdapted.height} • ${activeAdapted.sizeKbRounded} KB (<$activeMaxKb KB)"
-                                } else {
-                                    "$siteTitle Auto (${detectedPreset.defaultDimension.width}×${detectedPreset.defaultDimension.height} • <$activeMaxKb KB)"
                                 },
-                                fontFamily = JetBrainsMonoFontFamily,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = when {
-                                    isLoadingPhotoSession -> if (isBangla) "ছবি প্রস্তুত হচ্ছে…" else "Preparing portal photo…"
-                                    readyPortalPhotoUri != null -> if (isBangla) "Pictures/MySchool_Portals-এ সেভ হয়েছে • আপলোডের জন্য প্রস্তুত" else "Saved to MySchool_Portals • Ready for upload"
-                                    activeAdapted != null -> if (isBangla) "১ ক্লিকে ব্যাকগ্রাউন্ড/সাইজ বদলান বা সেভ করুন" else "Tap chips to switch background/size or Save"
-                                    else -> if (isBangla) "এই শিক্ষার্থীর ছবি প্রোফাইল থেকে যোগ করুন" else "No student photo saved yet"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (readyPortalPhotoUri != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        FilledTonalButton(
-                            onClick = {
-                                saveCurrentAdaptedPhoto {
-                                    val savedInfo = activeAdapted?.let { "${it.width}×${it.height}, ${it.sizeKbRounded} KB" } ?: ""
-                                    Toast.makeText(
-                                        context,
-                                        if (isBangla) "সেভ হয়েছে ($savedInfo) — ওয়েবসাইটে আপলোডের সময় সরাসরি যুক্ত করতে পারবেন।"
-                                        else "Saved ($savedInfo) — ready to auto-attach on portal upload!",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            },
-                            enabled = activeAdapted != null && !isSavingAdaptedPhoto,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("portal_adapter_save_button")
-                        ) {
-                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (isBangla) "সেভ" else "Save", style = MaterialTheme.typography.labelSmall)
-                        }
-                        IconButton(
-                            onClick = { adapterExpanded = !adapterExpanded },
-                            modifier = Modifier.testTag("portal_adapter_toggle_button")
-                        ) {
-                            Icon(
-                                imageVector = if (adapterExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = if (adapterExpanded) "Collapse photo controls" else "Expand photo controls"
-                            )
-                        }
-                    }
-
-                    AnimatedVisibility(visible = adapterExpanded && activeAdapted != null) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
+                                enabled = activeAdapted != null && !isSavingAdaptedPhoto,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .heightIn(min = 48.dp)
+                                    .testTag("portal_adapter_save_button")
                             ) {
-                                val canSwapBg = photoSession?.subjectDetected == true
+                                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isBangla) "সেভ" else "Save", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+
+                        if (activeAdapted != null) {
+                            val canSwapBg = photoSession?.subjectDetected == true
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 PortalBgMode.entries.forEach { bgMode ->
                                     val selected = (if (canSwapBg) selectedBgMode else PortalBgMode.ORIGINAL) == bgMode
                                     FilterChip(
@@ -1878,14 +2411,6 @@ private fun GovtPortalBrowserPane(
                                             .testTag("portal_bg_${bgMode.key}")
                                     )
                                 }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
                                 PortalPhotoDimension.entries.forEach { dim ->
                                     FilterChip(
                                         selected = selectedDimension == dim,
@@ -1920,76 +2445,206 @@ private fun GovtPortalBrowserPane(
                         }
                     }
                 }
-            }
-        }
 
-        if (isLoadingPage) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.allowFileAccess = false
-                        settings.allowContentAccess = true
-                        settings.builtInZoomControls = true
-                        settings.displayZoomControls = false
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onShowFileChooser(
-                                webView: WebView?,
-                                filePathCallback: ValueCallback<Array<Uri>>?,
-                                fileChooserParams: FileChooserParams?
-                            ): Boolean {
-                                if (filePathCallback == null) return false
-                                pendingFilePathCallback?.onReceiveValue(null)
-                                pendingFilePathCallback = filePathCallback
-                                if (latestAdaptedPhoto != null && latestStudent != null) {
-                                    showWebFileChooserDialog = true
-                                } else {
-                                    val launched = runCatching {
-                                        deviceFilePickerLauncher.launch("image/*")
-                                    }.isSuccess
-                                    if (!launched) {
-                                        pendingFilePathCallback?.onReceiveValue(null)
-                                        pendingFilePathCallback = null
-                                    }
-                                }
-                                return true
-                            }
-                        }
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView?,
-                                request: WebResourceRequest?
-                            ): Boolean {
-                                val target = request?.url?.toString().orEmpty()
-                                val scheme = request?.url?.scheme?.lowercase().orEmpty()
-                                return scheme != "http" && scheme != "https" || target.isBlank()
-                            }
-
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                isLoadingPage = true
-                                if (!url.isNullOrBlank()) urlInput = url
-                            }
-
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                isLoadingPage = false
-                                if (!url.isNullOrBlank()) urlInput = url
-                            }
-                        }
-                        loadUrl(activeLoadUrl)
-                        webViewRef = this
+                // 1-Tap Copy Chips in FlowRow
+                Text(
+                    text = if (isBangla) "১-ট্যাপ কপি চিপস (ফর্মে পেস্ট করুন)" else "1-Tap Copy Chips",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    copyItems.forEach { (label, valStr) ->
+                        AssistChip(
+                            onClick = { onCopyValue(label, valStr) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                            },
+                            label = {
+                                val preview = if (valStr.isBlank()) "—" else valStr.take(22)
+                                Text("$label: $preview", style = MaterialTheme.typography.labelSmall)
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
                     }
                 }
-            )
+                Spacer(Modifier.height(18.dp))
+            }
+        }
+    }
+
+    if (showPortalSwitcherSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showPortalSwitcherSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = if (isBangla) "সরকারি ও কাস্টম ওয়েবসাইট পোর্টাল" else "Govt & Custom Website Portals",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = urlInput,
+                        onValueChange = { urlInput = it },
+                        label = { Text("Portal URL (https://...)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            safeNavigate(urlInput)
+                            showPortalSwitcherSheet = false
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Rounded.Public, contentDescription = "Open URL", modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            webViewRef?.goBack()
+                            showPortalSwitcherSheet = false
+                        },
+                        enabled = webViewRef?.canGoBack() == true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isBangla) "পেজ ব্যাক" else "Page Back")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            webViewRef?.reload()
+                            showPortalSwitcherSheet = false
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isBangla) "রিলোড" else "Reload")
+                    }
+                }
+
+                Text(
+                    text = if (isBangla) "সরকারি ওয়েবসাইট" else "Official Portals",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "PESMIS Stipend" to GovtPortalType.STIPEND.defaultUrl,
+                        "BD Scouts Portal" to GovtPortalType.CUB_SCOUT.defaultUrl,
+                        "DPE Scholarship" to GovtPortalType.PRIMARY_SCHOLARSHIP.defaultUrl,
+                        "IPEMIS" to GovtPortalHelper.IPEMIS_URL,
+                        "BDRIS Birth Verify" to GovtPortalHelper.BIRTH_VERIFY_URL
+                    ).forEach { (title, url) ->
+                        AssistChip(
+                            onClick = {
+                                safeNavigate(url)
+                                showPortalSwitcherSheet = false
+                            },
+                            label = { Text(title) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+                }
+
+                if (customGovtPortals.isNotEmpty() || isAdmin) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isBangla) "কাস্টম ওয়েবসাইট (${customGovtPortals.size})" else "Custom Websites (${customGovtPortals.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (isAdmin) {
+                            TextButton(
+                                onClick = {
+                                    showPortalSwitcherSheet = false
+                                    onOpenWebsiteManager()
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("govt_sheet_manage_websites_button")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isBangla) "+ নতুন ওয়েবসাইট যোগ করুন" else "+ Add / Manage URLs")
+                            }
+                        }
+                    }
+
+                    if (customGovtPortals.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            customGovtPortals.forEach { customPortal ->
+                                AssistChip(
+                                    onClick = {
+                                        safeNavigate(customPortal.url)
+                                        showPortalSwitcherSheet = false
+                                    },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    label = { Text(customPortal.name) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        showPortalSwitcherSheet = false
+                        onExitBrowser()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isBangla) "ব্রাউজার বন্ধ করে তালিকায় ফিরুন" else "Exit Browser to Readiness List")
+                }
+
+                Spacer(Modifier.height(16.dp))
+            }
         }
     }
 
@@ -2115,6 +2770,7 @@ private fun GovtPortalBrowserPane(
 private fun QuickFillGovtStudentDialog(
     student: StudentRecord,
     customFields: List<CustomFieldDef>,
+    customDropdownOptions: Map<String, List<String>> = emptyMap(),
     isBangla: Boolean,
     isSaving: Boolean,
     onDismiss: () -> Unit,
@@ -2221,7 +2877,11 @@ private fun QuickFillGovtStudentDialog(
                 }
                 items(GovtPortalHelper.PRESET_FIELDS, key = { it.id }) { spec ->
                     val currentVal = customDrafts[spec.id].orEmpty()
-                    val dropdownOpts = GovtPortalHelper.dropdownOptionsForField(spec.id, spec.label(isBangla))
+                    val dropdownOpts = GovtPortalHelper.mergedDropdownOptions(
+                        fieldId = spec.id,
+                        label = spec.label(isBangla),
+                        customOptionsByField = customDropdownOptions
+                    )
                     if (dropdownOpts != null) {
                         var expanded by remember(spec.id) { mutableStateOf(false) }
                         ExposedDropdownMenuBox(
@@ -2299,6 +2959,209 @@ private fun QuickFillGovtStudentDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(if (isBangla) "বাতিল" else "Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun CustomWebsiteManagerDialog(
+    portals: List<CustomGovtPortal>,
+    isAdmin: Boolean,
+    isBangla: Boolean,
+    onSavePortal: (CustomGovtPortal) -> Unit,
+    onDeletePortal: (String) -> Unit,
+    onOpenInBrowser: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var editingId by remember { mutableStateOf<String?>(null) }
+    var nameInput by remember { mutableStateOf("") }
+    var urlInput by remember { mutableStateOf("") }
+    var urlError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (isBangla) "কাস্টম ওয়েবসাইট ম্যানেজার" else "Custom Portal Websites",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (isAdmin) {
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        label = { Text(if (isBangla) "ওয়েবসাইটের নাম (যেমন: DPE পোর্টাল)" else "Portal Name") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_portal_name_input")
+                    )
+                    OutlinedTextField(
+                        value = urlInput,
+                        onValueChange = {
+                            urlInput = it
+                            urlError = null
+                        },
+                        label = { Text("URL (https://...)") },
+                        singleLine = true,
+                        isError = urlError != null,
+                        supportingText = urlError?.let { err -> { Text(err) } },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_portal_url_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                val cleanName = nameInput.trim()
+                                val cleanUrl = CustomGovtPortal.sanitizePortalUrl(urlInput)
+                                if (cleanName.isBlank() || cleanUrl.isBlank()) {
+                                    urlError = if (isBangla) "নাম এবং সঠিক https:// লিংক দিন।" else "Enter a valid name and https:// URL."
+                                } else {
+                                    onSavePortal(
+                                        CustomGovtPortal(
+                                            id = editingId ?: java.util.UUID.randomUUID().toString(),
+                                            name = cleanName,
+                                            url = cleanUrl,
+                                            createdAtMs = System.currentTimeMillis()
+                                        )
+                                    )
+                                    editingId = null
+                                    nameInput = ""
+                                    urlInput = ""
+                                    urlError = null
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("custom_portal_save_button")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (editingId != null) {
+                                    if (isBangla) "আপডেট করুন" else "Update"
+                                } else {
+                                    if (isBangla) "যোগ করুন" else "Add Website"
+                                },
+                                maxLines = 1
+                            )
+                        }
+                        if (editingId != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    editingId = null
+                                    nameInput = ""
+                                    urlInput = ""
+                                    urlError = null
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(if (isBangla) "বাতিল" else "Clear")
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                }
+
+                if (portals.isEmpty()) {
+                    Text(
+                        text = if (isBangla) "এখনো কোনো কাস্টম ওয়েবসাইট যোগ করা হয়নি।" else "No custom websites saved yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    portals.forEach { portal ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = portal.name,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = portal.url,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onOpenInBrowser(portal.url) },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OpenInBrowser,
+                                        contentDescription = "Open ${portal.name}",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (isAdmin) {
+                                    IconButton(
+                                        onClick = {
+                                            editingId = portal.id
+                                            nameInput = portal.name
+                                            urlInput = portal.url
+                                            urlError = null
+                                        },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = "Edit ${portal.name}"
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onDeletePortal(portal.id) },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Delete,
+                                            contentDescription = "Delete ${portal.name}",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(if (isBangla) "বন্ধ করুন" else "Close")
             }
         }
     )

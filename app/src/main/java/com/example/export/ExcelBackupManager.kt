@@ -2,21 +2,25 @@ package com.example.export
 
 import android.content.Context
 import android.net.Uri
-import android.util.Xml
 import com.example.data.model.AttendanceLog
 import com.example.data.model.ClassLevels
 import com.example.data.model.CoCurricularCatalog
 import com.example.data.model.CustomFieldDef
 import com.example.data.model.CustomFieldTypes
+import com.example.data.model.CustomGovtPortal
 import com.example.data.model.DpeHolidayEntry
 import com.example.data.model.ExamDefaults
+import com.example.data.model.ExamResultCalculator
 import com.example.data.model.ExamTermConfig
+import com.example.data.model.GovtPortalHelper
+import com.example.data.model.GovtPortalType
 import com.example.data.model.GradeScopes
 import com.example.data.model.LessonPlanRecord
 import com.example.data.model.ParentNotice
 import com.example.data.model.PinAccountRecord
 import com.example.data.model.SchoolLifePhotoRecord
 import com.example.data.model.SchoolRoutineDoc
+import com.example.data.model.SchoolTeacherMember
 import com.example.data.model.SmartRoutineDefaults
 import com.example.data.model.StudentRecord
 import com.example.data.model.SubjectDefinition
@@ -24,13 +28,24 @@ import com.example.data.model.SubjectFieldDef
 import com.example.data.model.TeacherLeaveProxyRecord
 import com.example.data.model.generateShortId
 import org.json.JSONObject
-import org.xmlpull.v1.XmlPullParser
+import org.xml.sax.Attributes
+import org.xml.sax.InputSource
+import org.xml.sax.helpers.DefaultHandler
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.StringReader
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import javax.xml.parsers.SAXParserFactory
+
+enum class RestoreModuleScope(val labelEn: String, val labelBn: String) {
+    FULL("Complete Backup", "সম্পূর্ণ ব্যাকআপ"),
+    PROFILES("1. Profiles", "১. প্রোফাইল"),
+    PHOTO_LINKS("2. Drive Photo Links", "২. ছবির লিংক"),
+    EXAM_MARKS("3. Exam Marks & Promotion", "৩. প্রান্তিক পরীক্ষার নম্বর"),
+    OFFICE_ATTENDANCE("4. Attendance, Portals & Office", "৪. উপস্থিতি ও অফিস")
+}
 
 data class BackupParseResult(
     val students: List<StudentRecord>,
@@ -38,6 +53,7 @@ data class BackupParseResult(
     val customFieldsToUpsert: List<CustomFieldDef>,
     val formatLabel: String,
     val replaceMatchedExisting: Boolean = true,
+    val restoreScopes: Set<RestoreModuleScope> = setOf(RestoreModuleScope.FULL),
     val attendanceLogsToUpsert: List<AttendanceLog> = emptyList(),
     val routinesToUpsert: List<SchoolRoutineDoc> = emptyList(),
     val lessonPlansToUpsert: List<LessonPlanRecord> = emptyList(),
@@ -45,6 +61,7 @@ data class BackupParseResult(
     val teacherLeavesToUpsert: List<TeacherLeaveProxyRecord> = emptyList(),
     val parentNoticesToUpsert: List<ParentNotice> = emptyList(),
     val schoolLifePhotosToUpsert: List<SchoolLifePhotoRecord> = emptyList(),
+    val customPortalsToUpsert: List<CustomGovtPortal> = emptyList(),
     val pinAccountsPreviewCount: Int = 0
 )
 
@@ -93,6 +110,15 @@ object ExcelBackupManager {
     const val SHEET_TERM_3 = "4_3rd_Term_Annual"
     const val SHEET_CONFIG = "5_Attendance_Config"
 
+    // Modular 4-Part Relational Backup Sheet Names (Zero Base64)
+    const val MOD_SHEET_PROFILES = "1_Profiles_Backup"
+    const val MOD_SHEET_PHOTOS = "2_Photos_Backup"
+    const val MOD_SHEET_EXAMS_T1 = "3_1st_Term_Marks"
+    const val MOD_SHEET_EXAMS_T2 = "3_2nd_Term_Marks"
+    const val MOD_SHEET_EXAMS_T3 = "3_3rd_Annual_Promotion"
+    const val MOD_SHEET_OFFICE_ATTENDANCE = "4_Student_Attendance_Portals"
+    const val MOD_SHEET_OFFICE_SETUP = "4_Office_Setup_Backup"
+
     val FIVE_SHEET_NAMES: List<String> = listOf(
         SHEET_PROFILES,
         SHEET_TERM_1,
@@ -100,6 +126,20 @@ object ExcelBackupManager {
         SHEET_TERM_3,
         SHEET_CONFIG
     )
+
+    fun directDrivePhotoUrl(fileId: String): String {
+        val clean = fileId.trim()
+        return if (clean.isNotBlank()) "https://lh3.googleusercontent.com/d/$clean" else ""
+    }
+
+    fun extractDriveFileIdFromUrl(raw: String): String {
+        val clean = raw.trim()
+        if (clean.isBlank() || clean.startsWith("data:image", ignoreCase = true)) return ""
+        val match = Regex("""(?:/d/|file/d/|[?&]id=)([A-Za-z0-9_-]{12,})""").find(clean)
+        if (match != null) return match.groupValues[1]
+        if (!clean.contains("/") && !clean.contains(" ") && clean.length >= 12) return clean
+        return ""
+    }
 
     private sealed interface ExtraColumnMapping {
         data class SubjectCol(val subjectIdOrKey: String, val fieldId: String) : ExtraColumnMapping
@@ -200,7 +240,7 @@ object ExcelBackupManager {
             add("Drive Photo File ID")
             add("Drive Photo Folder ID")
             add("Drive Photo Email")
-            add("Photo Base64")
+            add("Direct Photo URL")
         }
 
         val orderedStudents = students.sortedWith(
@@ -213,18 +253,10 @@ object ExcelBackupManager {
         val studentRows = buildList<List<String>> {
             add(studentHeaders)
             orderedStudents.forEach { s ->
-                val notesJson = JSONObject().apply {
-                    s.sectorNotes.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
-                }.toString()
-                val examsJson = JSONObject().apply {
-                    s.examResults.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
-                }.toString()
-                val subjectValsJson = JSONObject().apply {
-                    s.subjectValues.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
-                }.toString()
-                val customValsJson = JSONObject().apply {
-                    s.customValues.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
-                }.toString()
+                val notesJson = encodeFlatMapJson(s.sectorNotes)
+                val examsJson = encodeFlatMapJson(s.examResults)
+                val subjectValsJson = encodeFlatMapJson(s.subjectValues)
+                val customValsJson = encodeFlatMapJson(s.customValues)
                 val termSummary = normalizedExams.joinToString(" | ") { exam ->
                     val scores = exam.subjects.filter { it.appliesToClass(s.classLevel) }.mapNotNull { spec ->
                         val str = s.examMarkRaw(exam.examId, spec)
@@ -279,7 +311,7 @@ object ExcelBackupManager {
                         add(s.drivePhotoFileId)
                         add(s.drivePhotoFolderId)
                         add(s.drivePhotoAccountEmail)
-                        add(s.photoBase64)
+                        add(directDrivePhotoUrl(s.drivePhotoFileId))
                     }
                 )
             }
@@ -323,9 +355,7 @@ object ExcelBackupManager {
                 )
             )
             attendanceLogs.forEach { log ->
-                val statusesJson = JSONObject().apply {
-                    log.statuses.forEach { (k, v) -> put(k, v) }
-                }.toString()
+                val statusesJson = encodeFlatMapJson(log.statuses)
                 add(
                     listOf(
                         "ATTENDANCE_LOG",
@@ -365,7 +395,7 @@ object ExcelBackupManager {
                         "",
                         "",
                         "",
-                        FullJsonBackupCodec.encodeDaysArray(r.days).toString()
+                        runCatching { FullJsonBackupCodec.encodeDaysArray(r.days).toString() }.getOrDefault("")
                     )
                 )
             }
@@ -381,7 +411,7 @@ object ExcelBackupManager {
                         p.teacherName,
                         p.durationText,
                         "",
-                        FullJsonBackupCodec.encodeLessonPlanJson(p).toString()
+                        runCatching { FullJsonBackupCodec.encodeLessonPlanJson(p).toString() }.getOrDefault("")
                     )
                 )
             }
@@ -414,7 +444,21 @@ object ExcelBackupManager {
                         h.titleEn,
                         h.createdByName,
                         "",
-                        FullJsonBackupCodec.encodeHolidayJson(h).toString()
+                        runCatching { FullJsonBackupCodec.encodeHolidayJson(h).toString() }
+                            .getOrElse {
+                                encodeFlatMapJson(
+                                    mapOf(
+                                        "id" to h.id,
+                                        "schoolId" to h.schoolId,
+                                        "titleBn" to h.titleBn,
+                                        "titleEn" to h.titleEn,
+                                        "startDate" to h.startDate,
+                                        "endDate" to h.effectiveEndDate(),
+                                        "category" to h.category,
+                                        "createdByName" to h.createdByName
+                                    )
+                                )
+                            }
                     )
                 )
             }
@@ -430,7 +474,7 @@ object ExcelBackupManager {
                         lv.updatedByName,
                         lv.reason,
                         "",
-                        FullJsonBackupCodec.encodeTeacherLeaveJson(lv).toString()
+                        runCatching { FullJsonBackupCodec.encodeTeacherLeaveJson(lv).toString() }.getOrDefault("")
                     )
                 )
             }
@@ -446,7 +490,7 @@ object ExcelBackupManager {
                         n.sentByName,
                         n.recipientCount.toString(),
                         "",
-                        FullJsonBackupCodec.encodeParentNoticeJson(n).toString()
+                        runCatching { FullJsonBackupCodec.encodeParentNoticeJson(n).toString() }.getOrDefault("")
                     )
                 )
             }
@@ -462,7 +506,7 @@ object ExcelBackupManager {
                         p.imageUrl,
                         p.caption,
                         "",
-                        FullJsonBackupCodec.encodeSchoolLifePhotoJson(p).toString()
+                        runCatching { FullJsonBackupCodec.encodeSchoolLifePhotoJson(p).toString() }.getOrDefault("")
                     )
                 )
             }
@@ -479,11 +523,548 @@ object ExcelBackupManager {
         )
     }
 
+    // ─────────────────────────── 4 MODULAR RELATIONAL EXPORTS (ZERO BASE64) ───────────────────────────
+
+    private fun sortStudentsForExport(students: List<StudentRecord>): List<StudentRecord> =
+        students.sortedWith(
+            compareBy<StudentRecord> { it.academicYear }
+                .thenBy { ClassLevels.ALL.indexOf(it.classLevel).let { i -> if (i >= 0) i else 99 } }
+                .thenBy { it.rollSortKey() }
+                .thenBy { it.primaryName().lowercase() }
+        )
+
+    fun buildModule1ProfilesXlsxBytes(
+        students: List<StudentRecord>,
+        customFields: List<CustomFieldDef> = emptyList()
+    ): ByteArray {
+        val ordered = sortStudentsForExport(students)
+        val extraCustomCols = customFields
+            .filter { cf -> !cf.id.startsWith("cf_govt_") && !cf.id.startsWith("__") }
+            .map { cf -> cf.id to "[Cat: ${cf.category} | ${cf.label}]" }
+
+        val headers = buildList {
+            add("Student ID")
+            add("Academic Year")
+            add("Class Name")
+            add("Roll No")
+            add("Student Name (EN)")
+            add("Student Name (BN)")
+            add("Shift")
+            add("Gender")
+            add("Religion")
+            add("Blood Group")
+            add("Date of Birth")
+            add("Birth Reg (BRN)")
+            add("CRVS / IPEMIS UID")
+            add("Admission Reg No")
+            add("Admission Year")
+            add("Disability")
+            add("Ethnic Identity")
+            add("Father's Name (EN)")
+            add("Father's Name (BN)")
+            add("Father's NID")
+            add("Father's DOB")
+            add("Mother's Name (EN)")
+            add("Mother's Name (BN)")
+            add("Mother's NID")
+            add("Mother's DOB")
+            add("Guardian Name")
+            add("Guardian Relation")
+            add("Stipend MFS Provider")
+            add("Stipend MFS Account Holder NID")
+            add("Stipend MFS Number")
+            add("Phone Number")
+            add("Messaging App")
+            add("Village / Para")
+            add("Ward")
+            add("Union / Municipality")
+            add("Upazila")
+            add("District")
+            add("Full Address")
+            add("Cub Scout Pack")
+            add("Interested Talents")
+            add("Skilled Talents")
+            add("Custom Talents")
+            add("Weaknesses")
+            add("Improvement Notes")
+            add("Overview Comment")
+            extraCustomCols.forEach { add(it.second) }
+            add("Custom Values JSON")
+            add("Notes JSON")
+        }
+
+        val rows = buildList<List<String>> {
+            add(headers)
+            ordered.forEach { s ->
+                val cleanCustom = s.customValues.filterKeys { k -> !k.startsWith("__scholarship_") }
+                val customValsJson = encodeFlatMapJson(cleanCustom)
+                val cleanNotes = s.sectorNotes.filterKeys { k -> !k.startsWith("govt_") }
+                val notesJson = encodeFlatMapJson(cleanNotes)
+
+                add(
+                    buildList {
+                        add(s.uniqueStudentId)
+                        add(s.academicYear.toString())
+                        add(s.classLevel)
+                        add(s.rollNumber)
+                        add(s.studentNameEn)
+                        add(s.studentNameBn)
+                        add(s.customValues["cf_govt_shift"].orEmpty())
+                        add(s.customValues["cf_govt_gender"].orEmpty())
+                        add(s.customValues["cf_govt_religion"].orEmpty())
+                        add(s.customValues["cf_govt_blood_group"].orEmpty())
+                        add(s.dateOfBirth)
+                        add(s.customValues["cf_govt_brn"].orEmpty())
+                        add(s.customValues["cf_govt_uid"].orEmpty())
+                        add(s.customValues["cf_govt_adm_reg"].orEmpty())
+                        add(s.customValues["cf_govt_adm_year"].orEmpty())
+                        add(s.customValues["cf_govt_disability"].orEmpty())
+                        add(s.customValues["cf_govt_ethnic"].orEmpty())
+                        add(s.fatherNameEn)
+                        add(s.customValues["cf_govt_father_name_bn"].orEmpty())
+                        add(s.customValues["cf_govt_father_nid"].orEmpty())
+                        add(s.customValues["cf_govt_father_dob"].orEmpty())
+                        add(s.motherNameEn)
+                        add(s.customValues["cf_govt_mother_name_bn"].orEmpty())
+                        add(s.customValues["cf_govt_mother_nid"].orEmpty())
+                        add(s.customValues["cf_govt_mother_dob"].orEmpty())
+                        add(s.customValues["cf_govt_guardian_name"].orEmpty())
+                        add(s.customValues["cf_govt_guardian_relation"].orEmpty())
+                        add(s.customValues["cf_govt_mfs_provider"].orEmpty())
+                        add(s.customValues["cf_govt_mfs_nid_owner"].orEmpty())
+                        add(s.customValues["cf_govt_mfs_number"].orEmpty())
+                        add(s.guardianPhone)
+                        add(s.resolvedMessagingPlatform())
+                        add(s.customValues["cf_govt_village"].orEmpty())
+                        add(s.customValues["cf_govt_ward"].orEmpty())
+                        add(s.customValues["cf_govt_union"].orEmpty())
+                        add(s.customValues["cf_govt_upazila"].orEmpty())
+                        add(s.customValues["cf_govt_district"].orEmpty())
+                        add(s.effectiveAddress())
+                        add(s.customValues["cf_govt_cub_pack"].orEmpty())
+                        add(s.interestedTalents().joinToString(", "))
+                        add(s.skilledTalents().joinToString(", "))
+                        add(s.customTalents().joinToString(", "))
+                        add(s.customValues["cf_govt_weaknesses"].orEmpty())
+                        add(s.customValues["cf_govt_improvement_notes"].orEmpty())
+                        add(s.overviewComment())
+                        extraCustomCols.forEach { (cfId, _) -> add(s.customValue(cfId)) }
+                        add(if (cleanCustom.isEmpty()) "" else customValsJson)
+                        add(if (cleanNotes.isEmpty()) "" else notesJson)
+                    }
+                )
+            }
+        }
+        return packageXlsx(listOf(MOD_SHEET_PROFILES to rows))
+    }
+
+    fun buildModule2PhotoLinksXlsxBytes(students: List<StudentRecord>): ByteArray {
+        val ordered = sortStudentsForExport(students)
+        val headers = listOf(
+            "Student ID",
+            "Academic Year",
+            "Class Name",
+            "Roll No",
+            "Student Name (EN)",
+            "Student Name (BN)",
+            "Google Drive File ID",
+            "Drive Photo Folder ID",
+            "Drive Account Email",
+            "Direct Photo URL"
+        )
+        val rows = buildList<List<String>> {
+            add(headers)
+            ordered.forEach { s ->
+                add(
+                    listOf(
+                        s.uniqueStudentId,
+                        s.academicYear.toString(),
+                        s.classLevel,
+                        s.rollNumber,
+                        s.studentNameEn,
+                        s.studentNameBn,
+                        s.drivePhotoFileId,
+                        s.drivePhotoFolderId,
+                        s.drivePhotoAccountEmail,
+                        directDrivePhotoUrl(s.drivePhotoFileId)
+                    )
+                )
+            }
+        }
+        return packageXlsx(listOf(MOD_SHEET_PHOTOS to rows))
+    }
+
+    fun buildModule3ExamsXlsxBytes(
+        students: List<StudentRecord>,
+        examConfigs: List<ExamTermConfig>
+    ): ByteArray {
+        val ordered = sortStudentsForExport(students)
+        val yearClassGroups = ordered.groupBy { it.academicYear to it.classLevel }
+        val normalizedExams = if (examConfigs.isNotEmpty()) {
+            ExamDefaults.ensureThreeExams(examConfigs)
+        } else {
+            ExamDefaults.defaultThreeExams()
+        }
+        val t1 = buildTermMarksSheetRows(
+            termIndex = 0,
+            orderedStudents = ordered,
+            yearClassGroups = yearClassGroups,
+            normalizedExams = normalizedExams,
+            columnAHeader = "Student ID",
+            includePromotionAndJsonCols = false
+        )
+        val t2 = buildTermMarksSheetRows(
+            termIndex = 1,
+            orderedStudents = ordered,
+            yearClassGroups = yearClassGroups,
+            normalizedExams = normalizedExams,
+            columnAHeader = "Student ID",
+            includePromotionAndJsonCols = false
+        )
+        val t3 = buildTermMarksSheetRows(
+            termIndex = 2,
+            orderedStudents = ordered,
+            yearClassGroups = yearClassGroups,
+            normalizedExams = normalizedExams,
+            columnAHeader = "Student ID",
+            includePromotionAndJsonCols = true
+        )
+        return packageXlsx(
+            sheets = listOf(
+                MOD_SHEET_EXAMS_T1 to t1,
+                MOD_SHEET_EXAMS_T2 to t2,
+                MOD_SHEET_EXAMS_T3 to t3
+            )
+        )
+    }
+
+    fun buildModule4OfficeAttendanceXlsxBytes(
+        students: List<StudentRecord>,
+        attendanceLogs: List<AttendanceLog> = emptyList(),
+        pinAccounts: List<PinAccountRecord> = emptyList(),
+        routines: List<SchoolRoutineDoc> = emptyList(),
+        lessonPlans: List<LessonPlanRecord> = emptyList(),
+        holidays: List<DpeHolidayEntry> = emptyList(),
+        teacherLeaves: List<TeacherLeaveProxyRecord> = emptyList(),
+        parentNotices: List<ParentNotice> = emptyList(),
+        schoolLifePhotos: List<SchoolLifePhotoRecord> = emptyList(),
+        customPortals: List<CustomGovtPortal> = emptyList(),
+        teachers: List<SchoolTeacherMember> = emptyList(),
+        subjects: List<SubjectDefinition> = emptyList(),
+        customFields: List<CustomFieldDef> = emptyList()
+    ): ByteArray {
+        val ordered = sortStudentsForExport(students)
+        val attHeaders = listOf(
+            "Student ID",
+            "Academic Year",
+            "Class Name",
+            "Roll No",
+            "Student Name (EN)",
+            "Student Name (BN)",
+            "Working Days",
+            "Days Present",
+            "Days Absent",
+            "Attendance %",
+            "Stipend Status",
+            "Cub Scout Status",
+            "Primary Scholarship Status",
+            "Scholarship Override",
+            "Scholarship Award",
+            "Scholarship Merit Note"
+        )
+        val attRows = buildList<List<String>> {
+            add(attHeaders)
+            ordered.forEach { s ->
+                val yr = s.academicYear.toInt()
+                val stipendSub = if (GovtPortalHelper.isSubmitted(s, GovtPortalType.STIPEND, yr)) "Submitted" else ""
+                val cubSub = if (GovtPortalHelper.isSubmitted(s, GovtPortalType.CUB_SCOUT, yr)) "Submitted" else ""
+                val schSub = if (GovtPortalHelper.isSubmitted(s, GovtPortalType.PRIMARY_SCHOLARSHIP, yr)) "Submitted" else ""
+                val overrideStr = when (s.scholarshipCandidateOverride(yr)) {
+                    true -> "YES"
+                    false -> "NO"
+                    null -> ""
+                }
+                val absentDays = (s.totalSchoolDays - s.daysPresent).coerceAtLeast(0L)
+                add(
+                    listOf(
+                        s.uniqueStudentId,
+                        s.academicYear.toString(),
+                        s.classLevel,
+                        s.rollNumber,
+                        s.studentNameEn,
+                        s.studentNameBn,
+                        s.totalSchoolDays.toString(),
+                        s.daysPresent.toString(),
+                        absentDays.toString(),
+                        "${s.attendancePercentage()}%",
+                        stipendSub,
+                        cubSub,
+                        schSub,
+                        overrideStr,
+                        s.scholarshipAwardStatus(yr),
+                        s.scholarshipMeritNote(yr)
+                    )
+                )
+            }
+        }
+
+        val setupRows = buildOfficeConfigRows(
+            attendanceLogs = attendanceLogs,
+            subjects = subjects,
+            customFields = customFields,
+            routines = routines,
+            lessonPlans = lessonPlans,
+            pinAccounts = pinAccounts,
+            holidays = holidays,
+            teacherLeaves = teacherLeaves,
+            parentNotices = parentNotices,
+            schoolLifePhotos = schoolLifePhotos,
+            customPortals = customPortals,
+            teachers = teachers
+        )
+
+        return packageXlsx(
+            sheets = listOf(
+                MOD_SHEET_OFFICE_ATTENDANCE to attRows,
+                MOD_SHEET_OFFICE_SETUP to setupRows
+            )
+        )
+    }
+
+    private fun buildOfficeConfigRows(
+        attendanceLogs: List<AttendanceLog>,
+        subjects: List<SubjectDefinition>,
+        customFields: List<CustomFieldDef>,
+        routines: List<SchoolRoutineDoc>,
+        lessonPlans: List<LessonPlanRecord>,
+        pinAccounts: List<PinAccountRecord>,
+        holidays: List<DpeHolidayEntry>,
+        teacherLeaves: List<TeacherLeaveProxyRecord>,
+        parentNotices: List<ParentNotice>,
+        schoolLifePhotos: List<SchoolLifePhotoRecord>,
+        customPortals: List<CustomGovtPortal> = emptyList(),
+        teachers: List<SchoolTeacherMember> = emptyList()
+    ): List<List<String>> = buildList {
+        add(
+            listOf(
+                "Record Type",
+                "ID",
+                "Scope / Year / Class",
+                "Key / Date / Name / Role",
+                "SubKey / Shift / Status",
+                "Label / Title / Phone",
+                "Value / Type / Teacher",
+                "Max / Resets / Child Info",
+                "Extra Metadata",
+                "Payload JSON"
+            )
+        )
+        attendanceLogs.forEach { log ->
+            val statusesJson = encodeFlatMapJson(log.statuses)
+            add(
+                listOf(
+                    "ATTENDANCE_LOG",
+                    log.id,
+                    "${log.academicYear}|${log.classLevel}",
+                    log.dateKey,
+                    log.monthKey,
+                    log.markedByName,
+                    "",
+                    "",
+                    "",
+                    statusesJson
+                )
+            )
+        }
+        subjects.forEach { sub ->
+            if (sub.fields.isEmpty()) {
+                add(listOf("SUBJECT_FIELD", sub.id, sub.gradeScope, sub.name, "", "", "", "0", "", ""))
+            } else {
+                sub.fields.forEach { f ->
+                    add(listOf("SUBJECT_FIELD", sub.id, sub.gradeScope, sub.name, f.fieldId, f.label, f.fieldType, f.maxMarks.toString(), "", ""))
+                }
+            }
+        }
+        customFields.forEach { cf ->
+            add(listOf("CUSTOM_FIELD", cf.id, cf.category, cf.label, cf.fieldType, cf.resetsYearly.toString(), "", "", "", ""))
+        }
+        routines.forEach { r ->
+            add(
+                listOf(
+                    "ROUTINE",
+                    r.id.ifBlank { SmartRoutineDefaults.docIdForClass(r.classLevel) },
+                    r.classLevel,
+                    r.shiftLabel,
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    runCatching { FullJsonBackupCodec.encodeDaysArray(r.days).toString() }.getOrDefault("")
+                )
+            )
+        }
+        lessonPlans.forEach { p ->
+            add(
+                listOf(
+                    "LESSON_PLAN",
+                    p.id,
+                    p.classLevel,
+                    p.subjectName,
+                    p.dateText,
+                    p.lessonTitle,
+                    p.teacherName,
+                    p.durationText,
+                    "",
+                    runCatching { FullJsonBackupCodec.encodeLessonPlanJson(p).toString() }.getOrDefault("")
+                )
+            )
+        }
+        teachers.forEach { t ->
+            add(
+                listOf(
+                    "TEACHER_MEMBER",
+                    t.deviceId,
+                    t.role,
+                    t.name,
+                    t.normalizedApprovalStatus(),
+                    t.phoneNumber,
+                    t.designation,
+                    t.classTeacherOf,
+                    t.ipemisId,
+                    ""
+                )
+            )
+        }
+        // Safe metadata only — pinHash & vaultPinProtected are intentionally omitted for security
+        pinAccounts.forEach { acc ->
+            add(
+                listOf(
+                    "PIN_ACCOUNT",
+                    acc.id,
+                    acc.normalizedRole(),
+                    acc.fullName,
+                    acc.normalizedStatus(),
+                    acc.phoneNumber,
+                    acc.normalizedRequestType(),
+                    acc.childClass,
+                    "${acc.childRoll}|${acc.childPreview}",
+                    ""
+                )
+            )
+        }
+        holidays.forEach { h ->
+            add(
+                listOf(
+                    "HOLIDAY",
+                    h.id,
+                    h.startDate,
+                    h.effectiveEndDate(),
+                    h.category,
+                    h.titleBn,
+                    h.titleEn,
+                    h.createdByName,
+                    "",
+                    runCatching { FullJsonBackupCodec.encodeHolidayJson(h).toString() }
+                        .getOrElse {
+                            encodeFlatMapJson(
+                                mapOf(
+                                    "id" to h.id,
+                                    "schoolId" to h.schoolId,
+                                    "titleBn" to h.titleBn,
+                                    "titleEn" to h.titleEn,
+                                    "startDate" to h.startDate,
+                                    "endDate" to h.effectiveEndDate(),
+                                    "category" to h.category,
+                                    "createdByName" to h.createdByName
+                                )
+                            )
+                        }
+                )
+            )
+        }
+        teacherLeaves.forEach { lv ->
+            add(
+                listOf(
+                    "TEACHER_LEAVE",
+                    lv.id,
+                    lv.dateIso,
+                    lv.absentTeacherName,
+                    lv.leaveType,
+                    lv.absentTeacherPhone,
+                    lv.updatedByName,
+                    lv.reason,
+                    "",
+                    runCatching { FullJsonBackupCodec.encodeTeacherLeaveJson(lv).toString() }.getOrDefault("")
+                )
+            )
+        }
+        parentNotices.forEach { n ->
+            add(
+                listOf(
+                    "PARENT_NOTICE",
+                    n.id,
+                    n.audienceType,
+                    n.targetLabel,
+                    n.channel,
+                    n.title,
+                    n.sentByName,
+                    n.recipientCount.toString(),
+                    "",
+                    runCatching { FullJsonBackupCodec.encodeParentNoticeJson(n).toString() }.getOrDefault("")
+                )
+            )
+        }
+        schoolLifePhotos.forEach { p ->
+            add(
+                listOf(
+                    "SCHOOL_LIFE_PHOTO",
+                    p.id,
+                    p.eventDate,
+                    p.title,
+                    p.driveFileId,
+                    p.uploadedByName,
+                    p.imageUrl,
+                    p.caption,
+                    "",
+                    runCatching { FullJsonBackupCodec.encodeSchoolLifePhotoJson(p).toString() }.getOrDefault("")
+                )
+            )
+        }
+        customPortals.forEach { portal ->
+            add(
+                listOf(
+                    "CUSTOM_PORTAL",
+                    portal.id,
+                    "GOVT_PORTAL",
+                    portal.name,
+                    "ACTIVE",
+                    CustomGovtPortal.sanitizePortalUrl(portal.url),
+                    "",
+                    "",
+                    "",
+                    runCatching { FullJsonBackupCodec.encodeCustomPortalJson(portal).toString() }
+                        .getOrElse {
+                            encodeFlatMapJson(
+                                mapOf(
+                                    "id" to portal.id,
+                                    "name" to portal.name,
+                                    "url" to CustomGovtPortal.sanitizePortalUrl(portal.url)
+                                )
+                            )
+                        }
+                )
+            )
+        }
+    }
+
     private fun buildTermMarksSheetRows(
         termIndex: Int,
         orderedStudents: List<StudentRecord>,
         yearClassGroups: Map<Pair<Long, String>, List<StudentRecord>>,
-        normalizedExams: List<ExamTermConfig>
+        normalizedExams: List<ExamTermConfig>,
+        columnAHeader: String = "Unique Student ID",
+        includePromotionAndJsonCols: Boolean = false
     ): List<List<String>> {
         val exam = normalizedExams.getOrElse(termIndex) { normalizedExams.last() }
         val isFinalTerm = termIndex == 2 || com.example.data.model.ExamResultCalculator.isFinalExam(exam)
@@ -506,7 +1087,7 @@ object ExcelBackupManager {
         }
 
         val headers = buildList {
-            add("Unique Student ID")
+            add(columnAHeader)
             add("Academic Year")
             add("Class Name")
             add("Roll No")
@@ -540,6 +1121,11 @@ object ExcelBackupManager {
                 add("Term %")
                 add("Term GPA")
                 add("Term Result")
+            }
+            if (includePromotionAndJsonCols) {
+                add("Next Year Roll")
+                add("Promotion Status")
+                add("Exam Marks JSON")
             }
         }
 
@@ -619,6 +1205,12 @@ object ExcelBackupManager {
                     add(sum?.percentage?.let { "$it%" } ?: "")
                     add(sum?.gpa?.let { com.example.data.model.ExamResultCalculator.formatGpa(it) } ?: "")
                     add(outcomeStr)
+                }
+                if (includePromotionAndJsonCols) {
+                    add(s.nextYearRollNumber)
+                    add(s.promotionStatus)
+                    val examsJson = encodeFlatMapJson(s.examResults)
+                    add(if (s.examResults.isEmpty()) "" else examsJson)
                 }
             })
         }
@@ -750,6 +1342,242 @@ object ExcelBackupManager {
     ): RawWorkbookPreview {
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalStateException("Could not open selected Excel / CSV file.")
+        return parseRawWorkbookFromBytes(
+            bytes = bytes,
+            defaultAcademicYear = defaultAcademicYear,
+            existingSubjects = existingSubjects,
+            existingCustomFields = existingCustomFields
+        )
+    }
+
+    fun parseModularBackupFromUris(
+        context: Context,
+        uris: List<Uri>,
+        defaultAcademicYear: Int,
+        existingSubjects: List<SubjectDefinition>,
+        existingCustomFields: List<CustomFieldDef>
+    ): BackupParseResult {
+        if (uris.isEmpty()) throw IllegalStateException("No files selected.")
+        if (uris.size == 1) {
+            return parseBackupFromUri(
+                context = context,
+                uri = uris.first(),
+                defaultAcademicYear = defaultAcademicYear,
+                existingSubjects = existingSubjects,
+                existingCustomFields = existingCustomFields
+            )
+        }
+        val parsedParts = uris.map { uri ->
+            parseBackupFromUri(
+                context = context,
+                uri = uri,
+                defaultAcademicYear = defaultAcademicYear,
+                existingSubjects = existingSubjects,
+                existingCustomFields = existingCustomFields
+            )
+        }
+        return combineBackupParseResults(parsedParts)
+    }
+
+    fun combineBackupParseResults(parts: List<BackupParseResult>): BackupParseResult {
+        require(parts.isNotEmpty()) { "No parsed backup parts to combine." }
+        if (parts.size == 1) return parts.first()
+
+        val combinedScopes = linkedSetOf<RestoreModuleScope>()
+        parts.forEach { combinedScopes.addAll(it.restoreScopes) }
+
+        val mergedStudents = mutableListOf<StudentRecord>()
+        val idxByUid = mutableMapOf<String, Int>()
+        val idxByMeta = mutableMapOf<String, Int>()
+
+        parts.forEach { part ->
+            val partScopes = part.restoreScopes
+            part.students.forEach { stu ->
+                val uidKey = stu.uniqueStudentId.trim().uppercase()
+                val metaKey = "${stu.academicYear}|${stu.classLevel.lowercase()}|${stu.rollNumber.trim().lowercase()}|${stu.primaryName().trim().lowercase()}"
+                val existingIdx = uidKey.takeIf { it.isNotBlank() }?.let { idxByUid[it] } ?: idxByMeta[metaKey]
+                if (existingIdx == null) {
+                    val newIdx = mergedStudents.size
+                    mergedStudents += stu
+                    if (uidKey.isNotBlank()) idxByUid[uidKey] = newIdx
+                    idxByMeta[metaKey] = newIdx
+                } else {
+                    mergedStudents[existingIdx] = mergeStudentForRestore(
+                        existing = mergedStudents[existingIdx],
+                        incoming = stu,
+                        scopes = partScopes
+                    )
+                }
+            }
+        }
+
+        val labels = parts.flatMap { it.restoreScopes }
+            .distinct()
+            .joinToString(" + ") { it.labelEn }
+            .ifBlank { "Multi-File Modular Restore" }
+
+        return BackupParseResult(
+            students = mergedStudents,
+            subjectsToUpsert = parts.flatMap { it.subjectsToUpsert }.distinctBy { it.name.lowercase() + "|" + it.gradeScope.lowercase() },
+            customFieldsToUpsert = parts.flatMap { it.customFieldsToUpsert }.distinctBy { it.category.lowercase() + "|" + it.label.lowercase() },
+            formatLabel = labels,
+            replaceMatchedExisting = parts.any { it.replaceMatchedExisting },
+            restoreScopes = combinedScopes,
+            attendanceLogsToUpsert = parts.flatMap { it.attendanceLogsToUpsert }.distinctBy { "${it.academicYear}|${it.classLevel}|${it.dateKey}" },
+            routinesToUpsert = parts.flatMap { it.routinesToUpsert }.distinctBy { it.classLevel },
+            lessonPlansToUpsert = parts.flatMap { it.lessonPlansToUpsert }.distinctBy { it.id.ifBlank { "${it.classLevel}|${it.dateText}|${it.lessonTitle}" } },
+            holidaysToUpsert = parts.flatMap { it.holidaysToUpsert }.distinctBy { it.id },
+            teacherLeavesToUpsert = parts.flatMap { it.teacherLeavesToUpsert }.distinctBy { it.id },
+            parentNoticesToUpsert = parts.flatMap { it.parentNoticesToUpsert }.distinctBy { it.id },
+            schoolLifePhotosToUpsert = parts.flatMap { it.schoolLifePhotosToUpsert }.distinctBy { it.id },
+            customPortalsToUpsert = parts.flatMap { it.customPortalsToUpsert }.distinctBy { it.id.ifBlank { it.url } },
+            pinAccountsPreviewCount = parts.sumOf { it.pinAccountsPreviewCount }
+        )
+    }
+
+    fun mergeStudentForRestore(
+        existing: StudentRecord,
+        incoming: StudentRecord,
+        scopes: Set<RestoreModuleScope>
+    ): StudentRecord {
+        if (RestoreModuleScope.FULL in scopes || scopes.isEmpty()) {
+            val mergedCustom = existing.customValues.toMutableMap().apply {
+                incoming.customValues.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
+            }
+            val mergedSubjects = existing.subjectValues.toMutableMap().apply {
+                incoming.subjectValues.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
+            }
+            val mergedExams = existing.examResults.toMutableMap().apply {
+                incoming.examResults.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
+            }
+            val mergedNotes = existing.sectorNotes.toMutableMap().apply {
+                incoming.sectorNotes.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
+            }
+            val resolvedDriveId = incoming.drivePhotoFileId.ifBlank { existing.drivePhotoFileId }
+            return existing.copy(
+                uniqueStudentId = incoming.uniqueStudentId.ifBlank { existing.uniqueStudentId },
+                studentNameEn = incoming.studentNameEn.ifBlank { existing.studentNameEn },
+                studentNameBn = incoming.studentNameBn.ifBlank { existing.studentNameBn },
+                fatherNameEn = incoming.fatherNameEn.ifBlank { existing.fatherNameEn },
+                motherNameEn = incoming.motherNameEn.ifBlank { existing.motherNameEn },
+                dateOfBirth = incoming.dateOfBirth.ifBlank { existing.dateOfBirth },
+                guardianPhone = incoming.guardianPhone.ifBlank { existing.guardianPhone },
+                guardianMessagingApp = incoming.guardianMessagingApp.ifBlank { existing.guardianMessagingApp },
+                address = incoming.address.ifBlank { existing.address },
+                rollNumber = incoming.rollNumber.ifBlank { existing.rollNumber },
+                nextYearRollNumber = incoming.nextYearRollNumber.ifBlank { existing.nextYearRollNumber },
+                classLevel = incoming.classLevel.ifBlank { existing.classLevel },
+                academicYear = if (incoming.academicYear > 0L) incoming.academicYear else existing.academicYear,
+                totalSchoolDays = if (incoming.totalSchoolDays > 0L) incoming.totalSchoolDays else existing.totalSchoolDays,
+                daysPresent = if (incoming.daysPresent > 0L || incoming.totalSchoolDays > 0L) incoming.daysPresent else existing.daysPresent,
+                promotionStatus = incoming.promotionStatus.ifBlank { existing.promotionStatus },
+                drivePhotoFileId = resolvedDriveId,
+                drivePhotoFolderId = incoming.drivePhotoFolderId.ifBlank { existing.drivePhotoFolderId },
+                drivePhotoAccountEmail = incoming.drivePhotoAccountEmail.ifBlank { existing.drivePhotoAccountEmail },
+                photoBase64 = if (resolvedDriveId.isNotBlank()) "" else existing.photoBase64,
+                customValues = mergedCustom,
+                subjectValues = mergedSubjects,
+                examResults = mergedExams,
+                sectorNotes = mergedNotes,
+                lastUpdatedByName = incoming.lastUpdatedByName.ifBlank { existing.lastUpdatedByName }
+            )
+        }
+
+        var result = existing.copy(
+            uniqueStudentId = existing.uniqueStudentId.ifBlank { incoming.uniqueStudentId },
+            lastUpdatedByName = incoming.lastUpdatedByName.ifBlank { existing.lastUpdatedByName }
+        )
+
+        if (RestoreModuleScope.PROFILES in scopes) {
+            val nextCustom = result.customValues.toMutableMap()
+            incoming.customValues.forEach { (k, v) ->
+                if (v.isNotBlank() && !k.startsWith("__scholarship_")) {
+                    nextCustom[k] = v
+                }
+            }
+            val nextNotes = result.sectorNotes.toMutableMap()
+            incoming.sectorNotes.forEach { (k, v) ->
+                if (v.isNotBlank() && !k.startsWith("govt_")) {
+                    nextNotes[k] = v
+                }
+            }
+            result = result.copy(
+                studentNameEn = incoming.studentNameEn.ifBlank { result.studentNameEn },
+                studentNameBn = incoming.studentNameBn.ifBlank { result.studentNameBn },
+                fatherNameEn = incoming.fatherNameEn.ifBlank { result.fatherNameEn },
+                motherNameEn = incoming.motherNameEn.ifBlank { result.motherNameEn },
+                dateOfBirth = incoming.dateOfBirth.ifBlank { result.dateOfBirth },
+                guardianPhone = incoming.guardianPhone.ifBlank { result.guardianPhone },
+                guardianMessagingApp = incoming.guardianMessagingApp.ifBlank { result.guardianMessagingApp },
+                address = incoming.address.ifBlank { result.address },
+                rollNumber = incoming.rollNumber.ifBlank { result.rollNumber },
+                classLevel = incoming.classLevel.ifBlank { result.classLevel },
+                academicYear = if (incoming.academicYear > 0L) incoming.academicYear else result.academicYear,
+                customValues = nextCustom,
+                sectorNotes = nextNotes
+            )
+        }
+
+        if (RestoreModuleScope.PHOTO_LINKS in scopes) {
+            val nextFileId = incoming.drivePhotoFileId.ifBlank { result.drivePhotoFileId }
+            result = result.copy(
+                drivePhotoFileId = nextFileId,
+                drivePhotoFolderId = incoming.drivePhotoFolderId.ifBlank { result.drivePhotoFolderId },
+                drivePhotoAccountEmail = incoming.drivePhotoAccountEmail.ifBlank { result.drivePhotoAccountEmail },
+                photoBase64 = if (nextFileId.isNotBlank()) "" else result.photoBase64
+            )
+        }
+
+        if (RestoreModuleScope.EXAM_MARKS in scopes) {
+            val nextExams = result.examResults.toMutableMap()
+            incoming.examResults.forEach { (k, v) ->
+                if (v.isNotBlank()) nextExams[k] = v
+            }
+            val nextRoll = incoming.nextYearRollNumber.ifBlank { result.nextYearRollNumber }
+            val nextPromo = if (incoming.promotionStatus.isNotBlank() &&
+                (incoming.promotionStatus != "Studying" || result.promotionStatus.isBlank())
+            ) {
+                incoming.promotionStatus
+            } else {
+                result.promotionStatus
+            }
+            result = result.copy(
+                examResults = nextExams,
+                nextYearRollNumber = nextRoll,
+                promotionStatus = nextPromo
+            )
+        }
+
+        if (RestoreModuleScope.OFFICE_ATTENDANCE in scopes) {
+            val nextCustom = result.customValues.toMutableMap()
+            incoming.customValues.forEach { (k, v) ->
+                if (k.startsWith("__scholarship_") && v.isNotBlank()) {
+                    nextCustom[k] = v
+                }
+            }
+            val nextNotes = result.sectorNotes.toMutableMap()
+            incoming.sectorNotes.forEach { (k, v) ->
+                if (k.startsWith("govt_") && v.isNotBlank()) {
+                    nextNotes[k] = v
+                }
+            }
+            result = result.copy(
+                totalSchoolDays = if (incoming.totalSchoolDays > 0L) incoming.totalSchoolDays else result.totalSchoolDays,
+                daysPresent = if (incoming.daysPresent > 0L || incoming.totalSchoolDays > 0L) incoming.daysPresent else result.daysPresent,
+                customValues = nextCustom,
+                sectorNotes = nextNotes
+            )
+        }
+
+        return result
+    }
+
+    fun parseRawWorkbookFromBytes(
+        bytes: ByteArray,
+        defaultAcademicYear: Int,
+        existingSubjects: List<SubjectDefinition>,
+        existingCustomFields: List<CustomFieldDef>
+    ): RawWorkbookPreview {
         if (bytes.isEmpty()) throw IllegalStateException("The selected file is empty.")
 
         val isZipXlsx = bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
@@ -824,6 +1652,64 @@ object ExcelBackupManager {
 
         if (rawSheets.isEmpty()) {
             throw IllegalStateException("The selected Excel (.xlsx) workbook has no data rows.")
+        }
+
+        val modProfilesSheet = rawSheets.firstOrNull { it.sheetName.equals(MOD_SHEET_PROFILES, ignoreCase = true) }
+        val modPhotosSheet = rawSheets.firstOrNull { it.sheetName.equals(MOD_SHEET_PHOTOS, ignoreCase = true) }
+        val modExamT1Sheet = rawSheets.firstOrNull { it.sheetName.equals(MOD_SHEET_EXAMS_T1, ignoreCase = true) }
+        val modExamT2Sheet = rawSheets.firstOrNull { it.sheetName.equals(MOD_SHEET_EXAMS_T2, ignoreCase = true) }
+        val modExamT3Sheet = rawSheets.firstOrNull { it.sheetName.equals(MOD_SHEET_EXAMS_T3, ignoreCase = true) }
+        val modOfficeAttSheet = rawSheets.firstOrNull { it.sheetName.equals(MOD_SHEET_OFFICE_ATTENDANCE, ignoreCase = true) }
+        val modOfficeSetupSheet = rawSheets.firstOrNull { it.sheetName.equals(MOD_SHEET_OFFICE_SETUP, ignoreCase = true) }
+
+        val isModularWorkbook = modProfilesSheet != null ||
+            modPhotosSheet != null ||
+            modExamT1Sheet != null ||
+            modExamT2Sheet != null ||
+            modExamT3Sheet != null ||
+            modOfficeAttSheet != null ||
+            modOfficeSetupSheet != null
+
+        if (isModularWorkbook) {
+            val detectedScopes = linkedSetOf<RestoreModuleScope>()
+            if (modProfilesSheet != null) detectedScopes += RestoreModuleScope.PROFILES
+            if (modPhotosSheet != null) detectedScopes += RestoreModuleScope.PHOTO_LINKS
+            if (modExamT1Sheet != null || modExamT2Sheet != null || modExamT3Sheet != null) {
+                detectedScopes += RestoreModuleScope.EXAM_MARKS
+            }
+            if (modOfficeAttSheet != null || modOfficeSetupSheet != null) {
+                detectedScopes += RestoreModuleScope.OFFICE_ATTENDANCE
+            }
+            val seedSheet = modProfilesSheet ?: modPhotosSheet ?: modOfficeAttSheet ?: modExamT3Sheet ?: modExamT1Sheet ?: modExamT2Sheet
+            val termSheets = listOfNotNull(
+                modExamT1Sheet?.let { "exam_1" to it.rows },
+                modExamT2Sheet?.let { "exam_2" to it.rows },
+                modExamT3Sheet?.let { ExamResultCalculator.FINAL_EXAM_ID to it.rows }
+            )
+            val modResult = runCatching {
+                buildResultFromTables(
+                    studentRows = seedSheet?.rows?.drop(seedSheet.suggestedHeaderRowIndex) ?: emptyList(),
+                    subjectRows = emptyList(),
+                    categoryRows = emptyList(),
+                    defaultAcademicYear = defaultAcademicYear,
+                    existingSubjects = existingSubjects,
+                    existingCustomFields = existingCustomFields,
+                    formatLabel = detectedScopes.joinToString(" + ") { it.labelEn },
+                    unifiedConfigRows = modOfficeSetupSheet?.rows.orEmpty(),
+                    termMarkSheets = termSheets,
+                    restoreScopes = detectedScopes,
+                    allowEmptyStudentsWhenConfigPresent = modOfficeSetupSheet != null
+                )
+            }.getOrNull()
+
+            if (modResult != null) {
+                return RawWorkbookPreview(
+                    formatLabel = modResult.formatLabel,
+                    sheets = rawSheets,
+                    isNativeMySchoolBackup = true,
+                    nativeBackupResult = modResult
+                )
+            }
         }
 
         val studentsSheet = rawSheets.firstOrNull {
@@ -955,7 +1841,11 @@ object ExcelBackupManager {
 
     private fun isNativeHeaderRow(headers: List<String>): Boolean {
         val low = headers.map { it.trim().lowercase() }
-        return low.contains("student name (en)") || low.contains("exam marks json") || low.contains("notes json")
+        return low.contains("student id") ||
+            low.contains("unique student id") ||
+            low.contains("student name (en)") ||
+            low.contains("exam marks json") ||
+            low.contains("notes json")
     }
 
     fun guessColumnRole(header: String): ExcelColumnRole {
@@ -1300,13 +2190,15 @@ object ExcelBackupManager {
         routineRows: List<List<String>> = emptyList(),
         lessonPlanRows: List<List<String>> = emptyList(),
         unifiedConfigRows: List<List<String>> = emptyList(),
-        termMarkSheets: List<Pair<String, List<List<String>>>> = emptyList()
+        termMarkSheets: List<Pair<String, List<List<String>>>> = emptyList(),
+        restoreScopes: Set<RestoreModuleScope> = setOf(RestoreModuleScope.FULL),
+        allowEmptyStudentsWhenConfigPresent: Boolean = false
     ): BackupParseResult {
-        if (studentRows.size < 2) {
+        if (studentRows.size < 2 && !(allowEmptyStudentsWhenConfigPresent && unifiedConfigRows.size >= 2)) {
             throw IllegalStateException("Backup spreadsheet contains no student data rows.")
         }
 
-        // Demultiplex Sheet 5 ("5_Attendance_Config") if present alongside or instead of legacy individual sheets
+        // Demultiplex Sheet 5 ("5_Attendance_Config" / "4_Office_Setup_Backup") if present alongside or instead of legacy individual sheets
         val effectiveSubjectRows = subjectRows.toMutableList()
         val effectiveCategoryRows = categoryRows.toMutableList()
         val effectiveAttendanceRows = attendanceRows.toMutableList()
@@ -1316,6 +2208,7 @@ object ExcelBackupManager {
         val parsedLeavesFromConfig = mutableListOf<TeacherLeaveProxyRecord>()
         val parsedNoticesFromConfig = mutableListOf<ParentNotice>()
         val parsedPhotosFromConfig = mutableListOf<SchoolLifePhotoRecord>()
+        val parsedCustomPortalsFromConfig = mutableListOf<CustomGovtPortal>()
         var pinAccountsPreviewCount = 0
 
         if (unifiedConfigRows.size >= 2) {
@@ -1448,6 +2341,25 @@ object ExcelBackupManager {
                                 .getOrNull()?.let { parsedPhotosFromConfig += it }
                         }
                     }
+                    "CUSTOM_PORTAL" -> {
+                        val payload = r.getOrNull(9)?.trim().orEmpty()
+                        val decoded = if (payload.startsWith("{")) {
+                            runCatching { FullJsonBackupCodec.decodeCustomPortalJson(JSONObject(payload)) }.getOrNull()
+                        } else null
+                        if (decoded != null) {
+                            parsedCustomPortalsFromConfig += decoded
+                        } else {
+                            val portalName = r.getOrNull(3)?.trim().orEmpty()
+                            val portalUrl = CustomGovtPortal.sanitizePortalUrl(r.getOrNull(5)?.trim().orEmpty())
+                            if (portalName.isNotBlank() && portalUrl.isNotBlank()) {
+                                parsedCustomPortalsFromConfig += CustomGovtPortal(
+                                    id = r.getOrNull(1)?.trim()?.ifBlank { generateShortId("portal") } ?: generateShortId("portal"),
+                                    name = portalName.take(80),
+                                    url = portalUrl.take(500)
+                                )
+                            }
+                        }
+                    }
                     "PIN_ACCOUNT" -> {
                         pinAccountsPreviewCount++
                     }
@@ -1535,244 +2447,310 @@ object ExcelBackupManager {
             }
         }
 
-        // 3. Map Student table headers flexibly
-        val headers = studentRows.first().map { it.trim() }
-        val normalizedHeaders = headers.map { it.lowercase() }
+        val parsedStudents = if (studentRows.size >= 2) {
+            val headers = studentRows.first().map { it.trim() }
+            val normalizedHeaders = headers.map { it.lowercase() }
 
-        fun findCol(vararg candidates: String): Int {
-            for (c in candidates) {
-                val exactIdx = normalizedHeaders.indexOfFirst { it == c }
-                if (exactIdx >= 0) return exactIdx
+            fun findCol(vararg candidates: String): Int {
+                for (c in candidates) {
+                    val exactIdx = normalizedHeaders.indexOfFirst { it == c }
+                    if (exactIdx >= 0) return exactIdx
+                }
+                for (c in candidates) {
+                    val partialIdx = normalizedHeaders.indexOfFirst { it.contains(c) }
+                    if (partialIdx >= 0) return partialIdx
+                }
+                return -1
             }
-            for (c in candidates) {
-                val partialIdx = normalizedHeaders.indexOfFirst { it.contains(c) }
-                if (partialIdx >= 0) return partialIdx
-            }
-            return -1
-        }
 
-        val uniqueIdCol = findCol("unique student id")
-        val yearCol = findCol("academic year", "year")
-        val classCol = findCol("class name", "class level", "class")
-        val rollCol = findCol("roll no", "roll number", "roll")
-        val nextRollCol = findCol("next year roll")
-        val sectionCol = findCol("section")
-        val nameEnCol = findCol("student name (en)", "student name", "full name", "name")
-        val nameBnCol = findCol("student name (bn)", "bangla")
-        val genderCol = findCol("gender")
-        val brnCol = findCol("birth reg (brn)", "brn")
-        val fatherCol = findCol("father's name", "father name", "father")
-        val fatherNidCol = findCol("father's nid", "father nid")
-        val motherCol = findCol("mother's name", "mother name", "mother")
-        val motherNidCol = findCol("mother's nid", "mother nid")
-        val dobCol = findCol("date of birth", "dob")
-        val phoneCol = findCol("phone number", "guardian phone", "phone", "mobile")
-        val msgAppCol = findCol("messaging app")
-        val mfsNumCol = findCol("stipend mfs number")
-        val mfsProvCol = findCol("stipend mfs provider")
-        val religionCol = findCol("religion")
-        val bloodCol = findCol("blood group")
-        val cubCol = findCol("cub pack")
-        val addressCol = findCol("address")
-        val workingDaysCol = findCol("working days", "total days")
-        val presentDaysCol = findCol("days present", "present days")
-        val promoCol = findCol("promotion")
-        val overviewCol = findCol("overview comment")
-        val examsJsonCol = findCol("exam marks json")
-        val subjectJsonCol = findCol("subject values json")
-        val customJsonCol = findCol("custom values json")
-        val notesJsonCol = findCol("notes json")
-        val notesTextCol = findCol("field comments")
-        val driveFileCol = findCol("drive photo file id")
-        val driveFolderCol = findCol("drive photo folder id")
-        val driveEmailCol = findCol("drive photo email")
-        val photoCol = findCol("photo base64", "photobase64")
+            val uniqueIdCol = findCol("student id", "unique student id")
+            val yearCol = findCol("academic year", "year")
+            val classCol = findCol("class name", "class level", "class")
+            val rollCol = findCol("roll no", "roll number", "roll")
+            val nextRollCol = findCol("next year roll")
+            val sectionCol = findCol("section")
+            val shiftCol = findCol("shift")
+            val nameEnCol = findCol("student name (en)", "student name", "full name", "name")
+            val nameBnCol = findCol("student name (bn)", "bangla")
+            val genderCol = findCol("gender")
+            val brnCol = findCol("birth reg (brn)", "brn")
+            val uidCol = findCol("crvs / ipemis uid", "crvs uid", "ipemis uid")
+            val admRegCol = findCol("admission reg no", "admission reg")
+            val admYearCol = findCol("admission year")
+            val disabilityCol = findCol("disability")
+            val ethnicCol = findCol("ethnic identity", "ethnic")
+            val fatherCol = findCol("father's name (en)", "father's name", "father name", "father")
+            val fatherBnCol = findCol("father's name (bn)")
+            val fatherNidCol = findCol("father's nid", "father nid")
+            val fatherDobCol = findCol("father's dob")
+            val motherCol = findCol("mother's name (en)", "mother's name", "mother name", "mother")
+            val motherBnCol = findCol("mother's name (bn)")
+            val motherNidCol = findCol("mother's nid", "mother nid")
+            val motherDobCol = findCol("mother's dob")
+            val guardianNameCol = findCol("guardian name")
+            val guardianRelCol = findCol("guardian relation")
+            val dobCol = findCol("date of birth", "dob")
+            val phoneCol = findCol("phone number", "guardian phone", "phone", "mobile")
+            val msgAppCol = findCol("messaging app")
+            val mfsNumCol = findCol("stipend mfs number")
+            val mfsProvCol = findCol("stipend mfs provider")
+            val mfsOwnerCol = findCol("stipend mfs account holder nid", "mfs nid owner")
+            val religionCol = findCol("religion")
+            val bloodCol = findCol("blood group")
+            val villageCol = findCol("village / para", "village")
+            val wardCol = findCol("ward")
+            val unionCol = findCol("union / municipality", "union")
+            val upazilaCol = findCol("upazila")
+            val districtCol = findCol("district")
+            val cubCol = findCol("cub scout pack", "cub pack")
+            val addressCol = findCol("full address", "address")
+            val workingDaysCol = findCol("working days", "total days")
+            val presentDaysCol = findCol("days present", "present days")
+            val promoCol = findCol("promotion")
+            val overviewCol = findCol("overview comment")
+            val weaknessesCol = findCol("weaknesses")
+            val improvementCol = findCol("improvement notes")
+            val stipendStatusCol = findCol("stipend status")
+            val cubStatusCol = findCol("cub scout status")
+            val scholarshipStatusCol = findCol("primary scholarship status")
+            val scholarshipOverrideCol = findCol("scholarship override")
+            val scholarshipAwardCol = findCol("scholarship award")
+            val scholarshipNoteCol = findCol("scholarship merit note")
+            val examsJsonCol = findCol("exam marks json")
+            val subjectJsonCol = findCol("subject values json")
+            val customJsonCol = findCol("custom values json")
+            val notesJsonCol = findCol("notes json")
+            val notesTextCol = findCol("field comments")
+            val driveFileCol = findCol("google drive file id", "drive photo file id")
+            val driveFolderCol = findCol("drive photo folder id")
+            val driveEmailCol = findCol("drive account email", "drive photo email")
+            val directPhotoUrlCol = findCol("direct photo url")
+            val photoCol = findCol("photo base64", "photobase64")
 
-        val fixedColIndices = setOf(
-            uniqueIdCol, yearCol, classCol, rollCol, nextRollCol, sectionCol, nameEnCol, nameBnCol,
-            genderCol, brnCol, fatherCol, fatherNidCol, motherCol, motherNidCol, dobCol,
-            phoneCol, msgAppCol, mfsNumCol, mfsProvCol, religionCol, bloodCol, cubCol,
-            addressCol, workingDaysCol, presentDaysCol, promoCol, overviewCol,
-            examsJsonCol, subjectJsonCol, customJsonCol, notesJsonCol, notesTextCol,
-            driveFileCol, driveFolderCol, driveEmailCol, photoCol,
-            findCol("attendance %"), findCol("overall performance %"),
-            findCol("term exam marks summary"), findCol("interested talents"),
-            findCol("skilled"), findCol("custom talents")
-        ).filter { it >= 0 }.toSet()
+            val fixedColIndices = setOf(
+                uniqueIdCol, yearCol, classCol, rollCol, nextRollCol, sectionCol, shiftCol, nameEnCol, nameBnCol,
+                genderCol, brnCol, uidCol, admRegCol, admYearCol, disabilityCol, ethnicCol,
+                fatherCol, fatherBnCol, fatherNidCol, fatherDobCol,
+                motherCol, motherBnCol, motherNidCol, motherDobCol,
+                guardianNameCol, guardianRelCol, dobCol,
+                phoneCol, msgAppCol, mfsNumCol, mfsProvCol, mfsOwnerCol,
+                religionCol, bloodCol, villageCol, wardCol, unionCol, upazilaCol, districtCol,
+                cubCol, addressCol, workingDaysCol, presentDaysCol, promoCol, overviewCol,
+                weaknessesCol, improvementCol, stipendStatusCol, cubStatusCol,
+                scholarshipStatusCol, scholarshipOverrideCol, scholarshipAwardCol, scholarshipNoteCol,
+                examsJsonCol, subjectJsonCol, customJsonCol, notesJsonCol, notesTextCol,
+                driveFileCol, driveFolderCol, driveEmailCol, directPhotoUrlCol, photoCol,
+                findCol("days absent"), findCol("attendance %"), findCol("overall performance %"),
+                findCol("term exam marks summary"), findCol("interested talents"),
+                findCol("skilled"), findCol("custom talents")
+            ).filter { it >= 0 }.toSet()
 
-        val extraMappings = mutableMapOf<Int, ExtraColumnMapping>()
-        headers.forEachIndexed { idx, rawHeader ->
-            if (idx in fixedColIndices || rawHeader.isBlank()) return@forEachIndexed
+            val extraMappings = mutableMapOf<Int, ExtraColumnMapping>()
+            headers.forEachIndexed { idx, rawHeader ->
+                if (idx in fixedColIndices || rawHeader.isBlank()) return@forEachIndexed
 
-            val subPipeMatch = Regex("""^\[Sub:\s*(.+?)\s*\|\s*(.+?)]$""", RegexOption.IGNORE_CASE).find(rawHeader)
-            val catPipeMatch = Regex("""^\[Cat:\s*(.+?)\s*\|\s*(.+?)]$""", RegexOption.IGNORE_CASE).find(rawHeader)
+                val subPipeMatch = Regex("""^\[Sub:\s*(.+?)\s*\|\s*(.+?)]$""", RegexOption.IGNORE_CASE).find(rawHeader)
+                val catPipeMatch = Regex("""^\[Cat:\s*(.+?)\s*\|\s*(.+?)]$""", RegexOption.IGNORE_CASE).find(rawHeader)
 
-            if (subPipeMatch != null) {
-                val sName = subPipeMatch.groupValues[1].trim()
-                val fLabel = subPipeMatch.groupValues[2].trim()
-                val sub = workingSubjects.firstOrNull { it.name.equals(sName, ignoreCase = true) }
-                val f = sub?.fields?.firstOrNull { it.label.equals(fLabel, ignoreCase = true) }
-                if (sub != null && f != null) {
-                    extraMappings[idx] = ExtraColumnMapping.SubjectCol(sub.id.ifBlank { sName }, f.fieldId)
-                }
-            } else if (catPipeMatch != null) {
-                val cat = catPipeMatch.groupValues[1].trim()
-                val lbl = catPipeMatch.groupValues[2].trim()
-                val cf = workingCustomFields.firstOrNull {
-                    it.category.equals(cat, ignoreCase = true) && it.label.equals(lbl, ignoreCase = true)
-                }
-                if (cf != null) {
-                    extraMappings[idx] = ExtraColumnMapping.CustomCol(cf.id.ifBlank { "$cat|$lbl" })
-                }
-            } else if (rawHeader.contains(":")) {
-                val parts = rawHeader.split(":", limit = 2)
-                val left = parts[0].trim()
-                val right = parts[1].trim()
-                val sub = workingSubjects.firstOrNull { it.name.equals(left, ignoreCase = true) }
-                val sf = sub?.fields?.firstOrNull { it.label.equals(right, ignoreCase = true) }
-                if (sub != null && sf != null) {
-                    extraMappings[idx] = ExtraColumnMapping.SubjectCol(sub.id, sf.fieldId)
-                } else {
+                if (subPipeMatch != null) {
+                    val sName = subPipeMatch.groupValues[1].trim()
+                    val fLabel = subPipeMatch.groupValues[2].trim()
+                    val sub = workingSubjects.firstOrNull { it.name.equals(sName, ignoreCase = true) }
+                    val f = sub?.fields?.firstOrNull { it.label.equals(fLabel, ignoreCase = true) }
+                    if (sub != null && f != null) {
+                        extraMappings[idx] = ExtraColumnMapping.SubjectCol(sub.id.ifBlank { sName }, f.fieldId)
+                    }
+                } else if (catPipeMatch != null) {
+                    val cat = catPipeMatch.groupValues[1].trim()
+                    val lbl = catPipeMatch.groupValues[2].trim()
                     val cf = workingCustomFields.firstOrNull {
-                        it.category.equals(left, ignoreCase = true) && it.label.equals(right, ignoreCase = true)
+                        it.category.equals(cat, ignoreCase = true) && it.label.equals(lbl, ignoreCase = true)
                     }
                     if (cf != null) {
-                        extraMappings[idx] = ExtraColumnMapping.CustomCol(cf.id)
+                        extraMappings[idx] = ExtraColumnMapping.CustomCol(cf.id.ifBlank { "$cat|$lbl" })
+                    }
+                } else if (rawHeader.contains(":")) {
+                    val parts = rawHeader.split(":", limit = 2)
+                    val left = parts[0].trim()
+                    val right = parts[1].trim()
+                    val sub = workingSubjects.firstOrNull { it.name.equals(left, ignoreCase = true) }
+                    val sf = sub?.fields?.firstOrNull { it.label.equals(right, ignoreCase = true) }
+                    if (sub != null && sf != null) {
+                        extraMappings[idx] = ExtraColumnMapping.SubjectCol(sub.id, sf.fieldId)
+                    } else {
+                        val cf = workingCustomFields.firstOrNull {
+                            it.category.equals(left, ignoreCase = true) && it.label.equals(right, ignoreCase = true)
+                        }
+                        if (cf != null) {
+                            extraMappings[idx] = ExtraColumnMapping.CustomCol(cf.id)
+                        }
                     }
                 }
             }
-        }
 
-        val parsedStudents = studentRows.drop(1).mapNotNull { row ->
-            fun cell(colIdx: Int): String = if (colIdx >= 0) row.getOrNull(colIdx)?.trim().orEmpty() else ""
+            studentRows.drop(1).mapNotNull { row ->
+                fun cell(colIdx: Int): String = if (colIdx >= 0) row.getOrNull(colIdx)?.trim().orEmpty() else ""
 
-            val nameEn = cell(nameEnCol)
-            val nameBn = cell(nameBnCol)
-            if (nameEn.isBlank() && nameBn.isBlank()) return@mapNotNull null
+                val rawUid = cell(uniqueIdCol).take(32)
+                val nameEn = cell(nameEnCol)
+                val nameBn = cell(nameBnCol)
+                if (nameEn.isBlank() && nameBn.isBlank() && rawUid.isBlank()) return@mapNotNull null
 
-            val rawClass = cell(classCol).ifBlank { "Class 1" }
-            val resolvedClass = ClassLevels.ALL.firstOrNull { it.equals(rawClass, ignoreCase = true) } ?: rawClass
-            val roll = cell(rollCol).ifBlank { "1" }
-            val year = cell(yearCol).toLongOrNull()?.coerceIn(2020L, 2050L) ?: defaultAcademicYear.toLong()
+                val rawClass = cell(classCol).ifBlank { "Class 1" }
+                val resolvedClass = ClassLevels.ALL.firstOrNull { it.equals(rawClass, ignoreCase = true) } ?: rawClass
+                val roll = cell(rollCol).ifBlank { "1" }
+                val year = cell(yearCol).toLongOrNull()?.coerceIn(2020L, 2050L) ?: defaultAcademicYear.toLong()
 
-            val subVals = mutableMapOf<String, String>()
-            val rawSubJson = cell(subjectJsonCol)
-            if (rawSubJson.startsWith("{")) {
-                runCatching {
-                    val obj = JSONObject(rawSubJson)
-                    obj.keys().forEach { k ->
-                        val v = obj.optString(k, "").trim()
+                val subVals = mutableMapOf<String, String>()
+                val rawSubJson = cell(subjectJsonCol)
+                if (rawSubJson.startsWith("{")) {
+                    decodeFlatMapJson(rawSubJson).forEach { (k, v) ->
                         if (v.isNotBlank()) subVals[k] = v.take(200)
                     }
                 }
-            }
 
-            val cfVals = mutableMapOf<String, String>()
-            val rawCfJson = cell(customJsonCol)
-            if (rawCfJson.startsWith("{")) {
-                runCatching {
-                    val obj = JSONObject(rawCfJson)
-                    obj.keys().forEach { k ->
-                        val v = obj.optString(k, "").trim()
+                val cfVals = mutableMapOf<String, String>()
+                val rawCfJson = cell(customJsonCol)
+                if (rawCfJson.startsWith("{")) {
+                    decodeFlatMapJson(rawCfJson).forEach { (k, v) ->
                         if (v.isNotBlank()) cfVals[k] = v.take(300)
                     }
                 }
-            }
 
-            // Apply explicit Govt / profile columns cleanly if present
-            cell(genderCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_gender", it.take(40)) }
-            cell(brnCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_brn", cleanSpreadsheetNumericCell(it).take(30)) }
-            cell(fatherNidCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_father_nid", cleanSpreadsheetNumericCell(it).take(30)) }
-            cell(motherNidCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_mother_nid", cleanSpreadsheetNumericCell(it).take(30)) }
-            cell(mfsNumCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_mfs_number", normalizePhoneOnImport(it).take(30)) }
-            cell(mfsProvCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_mfs_provider", it.take(40)) }
-            cell(religionCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_religion", it.take(40)) }
-            cell(bloodCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_blood_group", it.take(20)) }
-            cell(cubCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_cub_pack", it.take(40)) }
+                // Apply explicit Govt / profile columns cleanly if present
+                cell(shiftCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_shift", it.take(60)) }
+                cell(genderCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_gender", it.take(40)) }
+                cell(brnCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_brn", cleanSpreadsheetNumericCell(it).take(30)) }
+                cell(uidCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_uid", cleanSpreadsheetNumericCell(it).take(40)) }
+                cell(admRegCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_adm_reg", cleanSpreadsheetNumericCell(it).take(40)) }
+                cell(admYearCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_adm_year", cleanSpreadsheetNumericCell(it).take(16)) }
+                cell(disabilityCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_disability", it.take(60)) }
+                cell(ethnicCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_ethnic", it.take(60)) }
+                cell(fatherBnCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_father_name_bn", it.take(120)) }
+                cell(fatherNidCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_father_nid", cleanSpreadsheetNumericCell(it).take(30)) }
+                cell(fatherDobCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_father_dob", it.take(30)) }
+                cell(motherBnCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_mother_name_bn", it.take(120)) }
+                cell(motherNidCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_mother_nid", cleanSpreadsheetNumericCell(it).take(30)) }
+                cell(motherDobCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_mother_dob", it.take(30)) }
+                cell(guardianNameCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_guardian_name", it.take(120)) }
+                cell(guardianRelCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_guardian_relation", it.take(60)) }
+                cell(mfsNumCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_mfs_number", normalizePhoneOnImport(it).take(30)) }
+                cell(mfsProvCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_mfs_provider", it.take(40)) }
+                cell(mfsOwnerCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_mfs_nid_owner", it.take(60)) }
+                cell(religionCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_religion", it.take(40)) }
+                cell(bloodCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_blood_group", it.take(20)) }
+                cell(villageCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_village", it.take(100)) }
+                cell(wardCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_ward", it.take(40)) }
+                cell(unionCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_union", it.take(100)) }
+                cell(upazilaCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_upazila", it.take(100)) }
+                cell(districtCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_district", it.take(100)) }
+                cell(cubCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_cub_pack", it.take(40)) }
+                cell(weaknessesCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_weaknesses", it.take(300)) }
+                cell(improvementCol).takeIf { it.isNotBlank() }?.let { cfVals.putIfAbsent("cf_govt_improvement_notes", it.take(300)) }
 
-            extraMappings.forEach { (colIdx, mapping) ->
-                val v = row.getOrNull(colIdx)?.trim().orEmpty()
-                if (v.isNotBlank()) {
-                    when (mapping) {
-                        is ExtraColumnMapping.SubjectCol -> {
-                            subVals["${mapping.subjectIdOrKey}__${mapping.fieldId}"] = v.take(200)
-                        }
-                        is ExtraColumnMapping.CustomCol -> {
-                            cfVals[mapping.fieldIdOrKey] = v.take(300)
+                val yrInt = year.toInt()
+                cell(scholarshipOverrideCol).trim().uppercase().takeIf { it == "YES" || it == "NO" }?.let {
+                    cfVals[StudentRecord.scholarshipCandidateKey(yrInt)] = it
+                }
+                cell(scholarshipAwardCol).trim().takeIf { it.isNotBlank() }?.let {
+                    cfVals[StudentRecord.scholarshipAwardKey(yrInt)] = it.uppercase().take(40)
+                }
+                cell(scholarshipNoteCol).trim().takeIf { it.isNotBlank() }?.let {
+                    cfVals[StudentRecord.scholarshipNoteKey(yrInt)] = it.take(300)
+                }
+
+                extraMappings.forEach { (colIdx, mapping) ->
+                    val v = row.getOrNull(colIdx)?.trim().orEmpty()
+                    if (v.isNotBlank()) {
+                        when (mapping) {
+                            is ExtraColumnMapping.SubjectCol -> {
+                                subVals["${mapping.subjectIdOrKey}__${mapping.fieldId}"] = v.take(200)
+                            }
+                            is ExtraColumnMapping.CustomCol -> {
+                                cfVals[mapping.fieldIdOrKey] = v.take(300)
+                            }
                         }
                     }
                 }
-            }
 
-            val notes = mutableMapOf<String, String>()
-            val rawNotesJson = cell(notesJsonCol)
-            if (rawNotesJson.startsWith("{")) {
-                runCatching {
-                    val obj = JSONObject(rawNotesJson)
-                    obj.keys().forEach { k ->
-                        val v = obj.optString(k, "").trim()
+                val notes = mutableMapOf<String, String>()
+                val rawNotesJson = cell(notesJsonCol)
+                if (rawNotesJson.startsWith("{")) {
+                    decodeFlatMapJson(rawNotesJson).forEach { (k, v) ->
                         if (v.isNotBlank()) notes[k] = v.take(300)
                     }
-                }
-            } else {
-                val rawNotesText = cell(notesTextCol)
-                if (rawNotesText.isNotBlank()) {
-                    rawNotesText.split("|").forEach { segment ->
-                        val parts = segment.split(":", limit = 2)
-                        if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
-                            notes[parts[0].trim()] = parts[1].trim().take(300)
+                } else {
+                    val rawNotesText = cell(notesTextCol)
+                    if (rawNotesText.isNotBlank()) {
+                        rawNotesText.split("|").forEach { segment ->
+                            val parts = segment.split(":", limit = 2)
+                            if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                                notes[parts[0].trim()] = parts[1].trim().take(300)
+                            }
                         }
                     }
                 }
-            }
+                if (cell(stipendStatusCol).equals("Submitted", ignoreCase = true)) {
+                    notes[GovtPortalHelper.submissionNoteKey(GovtPortalType.STIPEND, yrInt)] = "Submitted"
+                }
+                if (cell(cubStatusCol).equals("Submitted", ignoreCase = true)) {
+                    notes[GovtPortalHelper.submissionNoteKey(GovtPortalType.CUB_SCOUT, yrInt)] = "Submitted"
+                }
+                if (cell(scholarshipStatusCol).equals("Submitted", ignoreCase = true)) {
+                    notes[GovtPortalHelper.submissionNoteKey(GovtPortalType.PRIMARY_SCHOLARSHIP, yrInt)] = "Submitted"
+                }
 
-            val examResults = mutableMapOf<String, String>()
-            val rawExamsJson = cell(examsJsonCol)
-            if (rawExamsJson.startsWith("{")) {
-                runCatching {
-                    val obj = JSONObject(rawExamsJson)
-                    obj.keys().forEach { k ->
-                        val v = obj.optString(k, "").trim()
+                val examResults = mutableMapOf<String, String>()
+                val rawExamsJson = cell(examsJsonCol)
+                if (rawExamsJson.startsWith("{")) {
+                    decodeFlatMapJson(rawExamsJson).forEach { (k, v) ->
                         if (v.isNotBlank()) examResults[k] = v.take(20)
                     }
                 }
-            }
 
-            val overviewNote = cell(overviewCol).trim().take(300)
-            if (overviewNote.isNotBlank()) {
-                notes[StudentRecord.OVERVIEW_COMMENT_KEY] = overviewNote
-            }
+                val overviewNote = cell(overviewCol).trim().take(300)
+                if (overviewNote.isNotBlank()) {
+                    notes[StudentRecord.OVERVIEW_COMMENT_KEY] = overviewNote
+                }
 
-            StudentRecord(
-                uniqueStudentId = cell(uniqueIdCol).take(32),
-                studentNameEn = nameEn.take(120),
-                studentNameBn = nameBn.take(120),
-                fatherNameEn = cell(fatherCol).take(120),
-                motherNameEn = cell(motherCol).take(120),
-                dateOfBirth = cell(dobCol).take(30),
-                guardianPhone = normalizePhoneOnImport(cell(phoneCol)).take(30),
-                guardianMessagingApp = cell(msgAppCol).ifBlank { "WHATSAPP" }.take(24),
-                address = cell(addressCol).take(250),
-                photoBase64 = cell(photoCol).take(140000),
-                drivePhotoFileId = cell(driveFileCol).take(128),
-                drivePhotoFolderId = cell(driveFolderCol).take(128),
-                drivePhotoAccountEmail = cell(driveEmailCol).take(150),
-                rollNumber = roll.take(20),
-                nextYearRollNumber = cell(nextRollCol).take(20),
-                classLevel = resolvedClass.take(40),
-                section = "",
-                academicYear = year,
-                totalSchoolDays = cell(workingDaysCol).filter { it.isDigit() }.toLongOrNull()?.coerceIn(0L, 366L) ?: 0L,
-                daysPresent = cell(presentDaysCol).filter { it.isDigit() }.toLongOrNull()?.coerceIn(0L, 366L) ?: 0L,
-                promotionStatus = cell(promoCol).ifBlank { "Studying" }.take(40),
-                customValues = cfVals,
-                subjectValues = subVals,
-                examResults = examResults,
-                sectorNotes = notes
-            )
+                val parsedDriveId = cell(driveFileCol).ifBlank {
+                    extractDriveFileIdFromUrl(cell(directPhotoUrlCol))
+                }.take(128)
+                val rawPhotoB64 = cell(photoCol).let { if (it.startsWith("data:", ignoreCase = true)) "" else it }.take(140000)
+
+                StudentRecord(
+                    uniqueStudentId = rawUid,
+                    studentNameEn = nameEn.take(120),
+                    studentNameBn = nameBn.take(120),
+                    fatherNameEn = cell(fatherCol).take(120),
+                    motherNameEn = cell(motherCol).take(120),
+                    dateOfBirth = cell(dobCol).take(30),
+                    guardianPhone = normalizePhoneOnImport(cell(phoneCol)).take(30),
+                    guardianMessagingApp = cell(msgAppCol).ifBlank { "WHATSAPP" }.take(24),
+                    address = cell(addressCol).take(250),
+                    photoBase64 = if (parsedDriveId.isNotBlank()) "" else rawPhotoB64,
+                    drivePhotoFileId = parsedDriveId,
+                    drivePhotoFolderId = cell(driveFolderCol).take(128),
+                    drivePhotoAccountEmail = cell(driveEmailCol).take(150),
+                    rollNumber = roll.take(20),
+                    nextYearRollNumber = cell(nextRollCol).take(20),
+                    classLevel = resolvedClass.take(40),
+                    section = "",
+                    academicYear = year,
+                    totalSchoolDays = cell(workingDaysCol).filter { it.isDigit() }.toLongOrNull()?.coerceIn(0L, 366L) ?: 0L,
+                    daysPresent = cell(presentDaysCol).filter { it.isDigit() }.toLongOrNull()?.coerceIn(0L, 366L) ?: 0L,
+                    promotionStatus = cell(promoCol).ifBlank { "Studying" }.take(40),
+                    customValues = cfVals,
+                    subjectValues = subVals,
+                    examResults = examResults,
+                    sectorNotes = notes
+                )
+            }
+        } else {
+            emptyList()
         }
 
-        if (parsedStudents.isEmpty()) {
+        if (parsedStudents.isEmpty() && !(allowEmptyStudentsWhenConfigPresent && unifiedConfigRows.size >= 2)) {
             throw IllegalStateException("No valid student rows found. Ensure a 'Student Name (BN)' or 'Student Name' column exists.")
         }
 
@@ -1789,10 +2767,7 @@ object ExcelBackupManager {
                 if (dateKey.isBlank()) return@mapNotNull null
                 val yr = r.getOrNull(1)?.trim()?.toLongOrNull()?.coerceIn(2020L, 2050L) ?: defaultAcademicYear.toLong()
                 val cls = r.getOrNull(2)?.trim().orEmpty().ifBlank { "Class 1" }
-                val statuses = runCatching {
-                    val obj = JSONObject(r.getOrNull(5).orEmpty())
-                    buildMap { obj.keys().forEach { k -> put(k, obj.optString(k, "")) } }
-                }.getOrDefault(emptyMap())
+                val statuses = decodeFlatMapJson(r.getOrNull(5).orEmpty())
                 AttendanceLog(
                     id = r.getOrNull(0)?.trim()?.ifBlank { AttendanceLog.buildDocId(yr.toInt(), cls, dateKey) }
                         ?: AttendanceLog.buildDocId(yr.toInt(), cls, dateKey),
@@ -1837,6 +2812,7 @@ object ExcelBackupManager {
             subjectsToUpsert = newSubjectsToUpsert.values.toList(),
             customFieldsToUpsert = newCustomToUpsert,
             formatLabel = formatLabel,
+            restoreScopes = restoreScopes,
             attendanceLogsToUpsert = parsedAttendance,
             routinesToUpsert = parsedRoutines,
             lessonPlansToUpsert = parsedLessonPlans,
@@ -1844,6 +2820,7 @@ object ExcelBackupManager {
             teacherLeavesToUpsert = parsedLeavesFromConfig,
             parentNoticesToUpsert = parsedNoticesFromConfig,
             schoolLifePhotosToUpsert = parsedPhotosFromConfig,
+            customPortalsToUpsert = parsedCustomPortalsFromConfig,
             pinAccountsPreviewCount = pinAccountsPreviewCount
         )
     }
@@ -1869,12 +2846,15 @@ object ExcelBackupManager {
             if (rows.size < 2) return@forEach
             val hdr = rows.first().map { it.trim() }
             val lowHdr = hdr.map { it.lowercase() }
-            val uidCol = lowHdr.indexOfFirst { it.contains("unique student id") }
+            val uidCol = lowHdr.indexOfFirst { it == "student id" || it.contains("unique student id") }
             val yrCol = lowHdr.indexOfFirst { it.contains("academic year") }
             val clsCol = lowHdr.indexOfFirst { it.contains("class name") }
             val rollCol = lowHdr.indexOfFirst { it.contains("roll no") }
             val nameEnCol = lowHdr.indexOfFirst { it.contains("student name (en)") }
             val nameBnCol = lowHdr.indexOfFirst { it.contains("student name (bn)") }
+            val nextRollCol = lowHdr.indexOfFirst { it == "next year roll" }
+            val promoCol = lowHdr.indexOfFirst { it == "promotion status" }
+            val examsJsonCol = lowHdr.indexOfFirst { it == "exam marks json" }
 
             val markCols = hdr.mapIndexedNotNull { colIdx, label ->
                 val m = colPattern.find(label) ?: return@mapIndexedNotNull null
@@ -1882,7 +2862,7 @@ object ExcelBackupManager {
                 val kind = m.groupValues[3].trim().uppercase()
                 if (subId.isBlank()) null else Triple(colIdx, subId, kind)
             }
-            if (markCols.isEmpty()) return@forEach
+            if (markCols.isEmpty() && examsJsonCol < 0 && nextRollCol < 0 && promoCol < 0) return@forEach
 
             rows.drop(1).forEach { r ->
                 val uid = if (uidCol >= 0) r.getOrNull(uidCol)?.trim().orEmpty() else ""
@@ -1893,10 +2873,20 @@ object ExcelBackupManager {
                 val nBn = if (nameBnCol >= 0) r.getOrNull(nameBnCol)?.trim().orEmpty() else ""
                 val metaKey = "$yr|${cls.lowercase()}|${roll.lowercase()}|${nEn.ifBlank { nBn }.lowercase()}"
 
-                val targetIdx = byUniqueId[uid] ?: byMeta[metaKey] ?: return@forEach
+                val targetIdx = uid.takeIf { it.isNotBlank() }?.let { byUniqueId[it] } ?: byMeta[metaKey] ?: return@forEach
                 val st = working[targetIdx]
                 val nextExams = st.examResults.toMutableMap()
                 var changed = false
+
+                val rawJson = if (examsJsonCol >= 0) r.getOrNull(examsJsonCol)?.trim().orEmpty() else ""
+                if (rawJson.startsWith("{")) {
+                    decodeFlatMapJson(rawJson).forEach { (k, v) ->
+                        if (v.isNotBlank() && nextExams[k].isNullOrBlank()) {
+                            nextExams[k] = v.take(20)
+                            changed = true
+                        }
+                    }
+                }
 
                 markCols.forEach { (colIdx, subId, kind) ->
                     val rawVal = r.getOrNull(colIdx)?.trim().orEmpty()
@@ -1920,8 +2910,14 @@ object ExcelBackupManager {
                         changed = true
                     }
                 }
-                if (changed) {
-                    working[targetIdx] = st.copy(examResults = nextExams)
+                val nextRollVal = if (nextRollCol >= 0) r.getOrNull(nextRollCol)?.trim().orEmpty() else ""
+                val promoVal = if (promoCol >= 0) r.getOrNull(promoCol)?.trim().orEmpty() else ""
+                if (changed || nextRollVal.isNotBlank() || promoVal.isNotBlank()) {
+                    working[targetIdx] = st.copy(
+                        examResults = nextExams,
+                        nextYearRollNumber = nextRollVal.ifBlank { st.nextYearRollNumber },
+                        promotionStatus = promoVal.ifBlank { st.promotionStatus }
+                    )
                 }
             }
         }
@@ -1930,23 +2926,32 @@ object ExcelBackupManager {
 
     // ─────────────────────────── XML & CSV HELPERS ───────────────────────────
 
+    private fun parseWithSax(xml: String, handler: DefaultHandler) {
+        val factory = SAXParserFactory.newInstance().apply {
+            isNamespaceAware = true
+        }
+        factory.newSAXParser().parse(InputSource(StringReader(xml)), handler)
+    }
+
+    private fun saxTagName(localName: String?, qName: String?): String =
+        localName?.takeIf { it.isNotBlank() } ?: qName.orEmpty()
+
     private fun parseWorkbookRels(relsXml: String?): Map<String, String> {
         if (relsXml.isNullOrBlank()) return emptyMap()
         val map = mutableMapOf<String, String>()
         try {
-            val parser = Xml.newPullParser()
-            parser.setInput(StringReader(relsXml))
-            var event = parser.eventType
-            while (event != XmlPullParser.END_DOCUMENT) {
-                if (event == XmlPullParser.START_TAG && parser.name.endsWith("Relationship")) {
-                    val id = parser.getAttributeValue(null, "Id").orEmpty()
-                    val target = parser.getAttributeValue(null, "Target").orEmpty().trimStart('/')
-                    if (id.isNotBlank() && target.isNotBlank()) {
-                        map[id] = if (target.startsWith("xl/")) target else "xl/$target"
+            parseWithSax(relsXml, object : DefaultHandler() {
+                override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes?) {
+                    val tag = saxTagName(localName, qName)
+                    if (tag.endsWith("Relationship") && attributes != null) {
+                        val id = attributes.getValue("Id").orEmpty()
+                        val target = attributes.getValue("Target").orEmpty().trimStart('/')
+                        if (id.isNotBlank() && target.isNotBlank()) {
+                            map[id] = if (target.startsWith("xl/")) target else "xl/$target"
+                        }
                     }
                 }
-                event = parser.next()
-            }
+            })
         } catch (_: Exception) {
         }
         return map
@@ -1956,26 +2961,26 @@ object ExcelBackupManager {
         if (workbookXml.isNullOrBlank()) return emptyList()
         val result = mutableListOf<Triple<String, String, Int>>()
         try {
-            val parser = Xml.newPullParser()
-            parser.setInput(StringReader(workbookXml))
-            var event = parser.eventType
             var idx = 1
-            while (event != XmlPullParser.END_DOCUMENT) {
-                if (event == XmlPullParser.START_TAG && (parser.name == "sheet" || parser.name.endsWith(":sheet"))) {
-                    val name = parser.getAttributeValue(null, "name").orEmpty()
-                    val sheetId = parser.getAttributeValue(null, "sheetId")?.toIntOrNull() ?: idx
-                    var rId = ""
-                    for (i in 0 until parser.attributeCount) {
-                        val attrName = parser.getAttributeName(i).orEmpty()
-                        if (attrName == "id" || attrName == "r:id" || attrName.endsWith(":id")) {
-                            rId = parser.getAttributeValue(i).orEmpty()
+            parseWithSax(workbookXml, object : DefaultHandler() {
+                override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes?) {
+                    val tag = saxTagName(localName, qName)
+                    if ((tag == "sheet" || tag.endsWith(":sheet")) && attributes != null) {
+                        val name = attributes.getValue("name").orEmpty()
+                        val sheetId = attributes.getValue("sheetId")?.toIntOrNull() ?: idx
+                        var rId = ""
+                        for (i in 0 until attributes.length) {
+                            val aLocal = attributes.getLocalName(i).orEmpty()
+                            val aQName = attributes.getQName(i).orEmpty()
+                            if (aLocal == "id" || aQName == "id" || aQName == "r:id" || aQName.endsWith(":id")) {
+                                rId = attributes.getValue(i).orEmpty()
+                            }
                         }
+                        result += Triple(name.ifBlank { "Sheet$sheetId" }, rId, sheetId)
+                        idx++
                     }
-                    result += Triple(name.ifBlank { "Sheet$sheetId" }, rId, sheetId)
-                    idx++
                 }
-                event = parser.next()
-            }
+            })
         } catch (_: Exception) {
         }
         return result
@@ -1984,30 +2989,37 @@ object ExcelBackupManager {
     private fun parseSharedStrings(xml: String): List<String> {
         val list = mutableListOf<String>()
         try {
-            val parser = Xml.newPullParser()
-            parser.setInput(StringReader(xml))
-            var event = parser.eventType
             var insideSi = false
+            var insideT = false
             val current = StringBuilder()
-            while (event != XmlPullParser.END_DOCUMENT) {
-                when (event) {
-                    XmlPullParser.START_TAG -> {
-                        if (parser.name == "si") {
+            parseWithSax(xml, object : DefaultHandler() {
+                override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes?) {
+                    when (saxTagName(localName, qName)) {
+                        "si" -> {
                             insideSi = true
                             current.setLength(0)
-                        } else if (insideSi && parser.name == "t") {
-                            current.append(parser.nextText())
                         }
+                        "t" -> if (insideSi) insideT = true
                     }
-                    XmlPullParser.END_TAG -> {
-                        if (parser.name == "si") {
+                }
+
+                override fun characters(ch: CharArray?, start: Int, length: Int) {
+                    if (insideSi && insideT && ch != null && length > 0) {
+                        current.append(ch, start, length)
+                    }
+                }
+
+                override fun endElement(uri: String?, localName: String?, qName: String?) {
+                    when (saxTagName(localName, qName)) {
+                        "t" -> insideT = false
+                        "si" -> {
                             list.add(current.toString())
                             insideSi = false
+                            insideT = false
                         }
                     }
                 }
-                event = parser.next()
-            }
+            })
         } catch (_: Exception) {
         }
         return list
@@ -2016,33 +3028,38 @@ object ExcelBackupManager {
     private fun parseWorksheetXml(xml: String, sharedStrings: List<String>): List<List<String>> {
         val rows = mutableListOf<List<String>>()
         try {
-            val parser = Xml.newPullParser()
-            parser.setInput(StringReader(xml))
-            var event = parser.eventType
             var currentRow = mutableListOf<String>()
             var currentCellIdx = -1
             var currentType = ""
-            var currentVal = StringBuilder()
+            val currentVal = StringBuilder()
             var inCell = false
+            var inValOrT = false
 
-            while (event != XmlPullParser.END_DOCUMENT) {
-                when (event) {
-                    XmlPullParser.START_TAG -> when (parser.name) {
+            parseWithSax(xml, object : DefaultHandler() {
+                override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes?) {
+                    when (saxTagName(localName, qName)) {
                         "row" -> currentRow = mutableListOf()
                         "c" -> {
                             inCell = true
-                            val ref = parser.getAttributeValue(null, "r").orEmpty()
+                            inValOrT = false
+                            val ref = attributes?.getValue("r").orEmpty()
                             currentCellIdx = if (ref.isNotBlank()) colRefToIndex(ref) else currentRow.size
-                            currentType = parser.getAttributeValue(null, "t").orEmpty()
+                            currentType = attributes?.getValue("t").orEmpty()
                             currentVal.setLength(0)
                         }
-                        "v", "t" -> {
-                            if (inCell) {
-                                currentVal.append(parser.nextText())
-                            }
-                        }
+                        "v", "t" -> if (inCell) inValOrT = true
                     }
-                    XmlPullParser.END_TAG -> when (parser.name) {
+                }
+
+                override fun characters(ch: CharArray?, start: Int, length: Int) {
+                    if (inCell && inValOrT && ch != null && length > 0) {
+                        currentVal.append(ch, start, length)
+                    }
+                }
+
+                override fun endElement(uri: String?, localName: String?, qName: String?) {
+                    when (saxTagName(localName, qName)) {
+                        "v", "t" -> inValOrT = false
                         "c" -> {
                             val resolved = when (currentType) {
                                 "s" -> {
@@ -2059,6 +3076,7 @@ object ExcelBackupManager {
                                 currentRow[currentCellIdx] = resolved
                             }
                             inCell = false
+                            inValOrT = false
                         }
                         "row" -> {
                             if (currentRow.any { it.isNotBlank() }) {
@@ -2067,8 +3085,7 @@ object ExcelBackupManager {
                         }
                     }
                 }
-                event = parser.next()
-            }
+            })
         } catch (_: Exception) {
         }
         return rows
@@ -2151,6 +3168,124 @@ object ExcelBackupManager {
             return "0${digitsOnly.substring(3)}"
         }
         return cleaned
+    }
+
+    private fun encodeFlatMapJson(map: Map<String, String>): String {
+        val nonBlank = map.entries.filter { it.value.isNotBlank() }
+        if (nonBlank.isEmpty()) return "{}"
+        return buildString {
+            append('{')
+            nonBlank.forEachIndexed { idx, (k, v) ->
+                if (idx > 0) append(',')
+                append('"').append(escapeJsonString(k)).append("\":\"")
+                append(escapeJsonString(v)).append('"')
+            }
+            append('}')
+        }
+    }
+
+    private fun escapeJsonString(raw: String): String = buildString(raw.length) {
+        raw.forEach { ch ->
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                '\b' -> append("\\b")
+                '\u000c' -> append("\\f")
+                else -> if (ch.code < 0x20) {
+                    append("\\u").append(ch.code.toString(16).padStart(4, '0'))
+                } else {
+                    append(ch)
+                }
+            }
+        }
+    }
+
+    private fun decodeFlatMapJson(raw: String): Map<String, String> {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("{")) return emptyMap()
+        val out = linkedMapOf<String, String>()
+        var i = 1
+        val n = trimmed.length
+
+        fun skipWs() {
+            while (i < n && trimmed[i].isWhitespace()) i++
+        }
+
+        fun readJsonString(): String? {
+            skipWs()
+            if (i >= n || trimmed[i] != '"') return null
+            i++
+            val sb = StringBuilder()
+            while (i < n) {
+                val ch = trimmed[i++]
+                when (ch) {
+                    '"' -> return sb.toString()
+                    '\\' -> {
+                        if (i >= n) return null
+                        when (val esc = trimmed[i++]) {
+                            '"', '\\', '/' -> sb.append(esc)
+                            'b' -> sb.append('\b')
+                            'f' -> sb.append('\u000c')
+                            'n' -> sb.append('\n')
+                            'r' -> sb.append('\r')
+                            't' -> sb.append('\t')
+                            'u' -> {
+                                if (i + 4 <= n) {
+                                    val hex = trimmed.substring(i, i + 4)
+                                    hex.toIntOrNull(16)?.let { sb.append(it.toChar()) }
+                                    i += 4
+                                }
+                            }
+                            else -> sb.append(esc)
+                        }
+                    }
+                    else -> sb.append(ch)
+                }
+            }
+            return null
+        }
+
+        skipWs()
+        while (i < n && trimmed[i] != '}') {
+            val key = readJsonString() ?: break
+            skipWs()
+            if (i >= n || trimmed[i] != ':') break
+            i++
+            skipWs()
+            if (i < n && trimmed[i] == '"') {
+                val value = readJsonString() ?: break
+                out[key] = value.trim()
+            } else {
+                val start = i
+                var depth = 0
+                var inQuote = false
+                while (i < n) {
+                    val ch = trimmed[i]
+                    if (inQuote) {
+                        if (ch == '\\') i++ else if (ch == '"') inQuote = false
+                    } else {
+                        when (ch) {
+                            '"' -> inQuote = true
+                            '{', '[' -> depth++
+                            '}', ']' -> if (depth == 0) break else depth--
+                            ',' -> if (depth == 0) break
+                        }
+                    }
+                    i++
+                }
+                val token = trimmed.substring(start, i).trim()
+                if (token != "null" && !token.startsWith("{") && !token.startsWith("[")) {
+                    out[key] = token
+                }
+            }
+            skipWs()
+            if (i < n && trimmed[i] == ',') i++
+            skipWs()
+        }
+        return out
     }
 
     private fun xmlEscape(raw: String): String = raw

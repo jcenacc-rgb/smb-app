@@ -122,21 +122,101 @@ object GovtPortalHelper {
     const val BIRTH_VERIFY_URL = "https://everify.bdris.gov.bd/"
     const val IPEMIS_URL = "https://ipemis.dpe.gov.bd/"
 
-    val GENDER_OPTIONS = listOf("Male (ছেলে)", "Female (মেয়ে)", "Other (অন্যান্য)")
+    val SHIFT_OPTIONS = listOf("1st Shift (১ম শিফট)", "2nd Shift (২য় শিফট)")
+    val GENDER_OPTIONS = listOf("Boy (ছেলে)", "Girl (মেয়ে)", "Other (অন্যান্য)")
     val RELIGION_OPTIONS = listOf("Islam (ইসলাম)", "Hinduism (হিন্দু)", "Buddhism (বৌদ্ধ)", "Christianity (খ্রিস্টান)", "Other (অন্যান্য)")
-    val BLOOD_GROUP_OPTIONS = listOf("A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-")
-    val MFS_PROVIDER_OPTIONS = listOf("bKash (বিকাশ)", "Nagad (নগদ)", "Rocket (রকেট)", "Upay (উপায়)", "SureCash (শিওরক্যাশ)")
+    val BLOOD_GROUP_OPTIONS = listOf("A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-", "Unknown (অজানা)")
+    val MFS_PROVIDER_OPTIONS = listOf(
+        "bKash (বিকাশ)",
+        "Nagad (নগদ)",
+        "Rocket (রকেট)",
+        "Upay (উপায়)",
+        "SureCash (শিওরক্যাশ)",
+        "Tap (ট্যাপ)",
+        "MyCash (মাইক্যাশ)",
+        "OK Wallet (ওকে ওয়ালেট)",
+        "mCash (এমক্যাশ)"
+    )
+    val MFS_NID_OWNER_OPTIONS = listOf(
+        "Father's NID (পিতার এনআইডি)",
+        "Mother's NID (মাতার এনআইডি)",
+        "Guardian's NID (অভিভাবকের এনআইডি)"
+    )
+    val DISABILITY_OPTIONS = listOf(
+        "None (নেই)",
+        "Physical (শারীরিক)",
+        "Visual (দৃষ্টি)",
+        "Hearing (শ্রবণ)",
+        "Speech (বাক)",
+        "Intellectual (বুদ্ধি)",
+        "Autism (অটিজম)",
+        "Multiple (বহুমাত্রিক)",
+        "Other (অন্যান্য)"
+    )
+    val ETHNIC_OPTIONS = listOf(
+        "No / Bengali (বাঙালি)",
+        "Chakma (চাকমা)",
+        "Marma (মারমা)",
+        "Tripura (ত্রিপুরা)",
+        "Santal (সাঁওতাল)",
+        "Garo (গারো)",
+        "Manipuri (মণিপুরি)",
+        "Other (অন্যান্য)"
+    )
 
-    fun dropdownOptionsForField(fieldId: String, label: String): List<String>? {
-        val idLow = fieldId.trim().lowercase()
+    fun canonicalDropdownBucketKey(fieldId: String, label: String): String {
+        val idLow = fieldId.trim().lowercase().removePrefix("cf_")
         val lblLow = label.trim().lowercase()
         return when {
-            idLow == "cf_govt_blood_group" || lblLow.contains("blood") || lblLow.contains("রক্ত") -> BLOOD_GROUP_OPTIONS
-            idLow == "cf_govt_gender" || lblLow.contains("gender") || lblLow.contains("sex") || lblLow.contains("লিঙ্গ") -> GENDER_OPTIONS
-            idLow == "cf_govt_religion" || lblLow.contains("religion") || lblLow.contains("ধর্ম") -> RELIGION_OPTIONS
-            idLow == "cf_govt_mfs_provider" || lblLow.contains("mfs provider") || lblLow.contains("wallet") || lblLow.contains("মোবাইল ব্যাংকিং") -> MFS_PROVIDER_OPTIONS
-            else -> null
+            idLow == "cf_govt_shift" || lblLow.contains("shift") || lblLow.contains("শিফট") -> "cf_govt_shift"
+            idLow == "cf_govt_blood_group" || lblLow.contains("blood") || lblLow.contains("রক্ত") -> "cf_govt_blood_group"
+            idLow == "cf_govt_gender" || lblLow.contains("gender") || lblLow.contains("sex") || lblLow.contains("লিঙ্গ") -> "cf_govt_gender"
+            idLow == "cf_govt_religion" || lblLow.contains("religion") || lblLow.contains("ধর্ম") -> "cf_govt_religion"
+            idLow == "cf_govt_mfs_nid_owner" || lblLow.contains("nid owner") || lblLow.contains("অ্যাকাউন্টধারী") -> "cf_govt_mfs_nid_owner"
+            idLow == "cf_govt_mfs_provider" || lblLow.contains("mfs provider") || lblLow.contains("wallet") || lblLow.contains("মোবাইল ব্যাংকিং") -> "cf_govt_mfs_provider"
+            idLow == "cf_govt_disability" || lblLow.contains("disability") || lblLow.contains("প্রতিবন্ধ") -> "cf_govt_disability"
+            idLow == "cf_govt_ethnic" || lblLow.contains("ethnic") || lblLow.contains("নৃ-গোষ্ঠী") -> "cf_govt_ethnic"
+            else -> fieldId.trim().removePrefix("cf_")
         }
+    }
+
+    fun isExtensibleDropdownField(fieldId: String, label: String): Boolean {
+        val bucket = canonicalDropdownBucketKey(fieldId, label)
+        return bucket in setOf(
+            "cf_govt_religion",
+            "cf_govt_mfs_provider",
+            "cf_govt_disability",
+            "cf_govt_ethnic",
+            "cf_govt_blood_group",
+            "cf_govt_mfs_nid_owner"
+        )
+    }
+
+    fun dropdownOptionsForField(fieldId: String, label: String): List<String>? =
+        mergedDropdownOptions(fieldId, label, emptyMap())
+
+    fun mergedDropdownOptions(
+        fieldId: String,
+        label: String,
+        customOptionsByField: Map<String, List<String>>
+    ): List<String>? {
+        val bucket = canonicalDropdownBucketKey(fieldId, label)
+        val base = when (bucket) {
+            "cf_govt_shift" -> SHIFT_OPTIONS
+            "cf_govt_blood_group" -> BLOOD_GROUP_OPTIONS
+            "cf_govt_gender" -> GENDER_OPTIONS
+            "cf_govt_religion" -> RELIGION_OPTIONS
+            "cf_govt_mfs_provider" -> MFS_PROVIDER_OPTIONS
+            "cf_govt_mfs_nid_owner" -> MFS_NID_OWNER_OPTIONS
+            "cf_govt_disability" -> DISABILITY_OPTIONS
+            "cf_govt_ethnic" -> ETHNIC_OPTIONS
+            else -> return null
+        }
+        val extra = customOptionsByField[bucket].orEmpty()
+            .plus(customOptionsByField[fieldId].orEmpty())
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        return (base + extra).distinctBy { it.lowercase() }
     }
 
     fun computeStipendAttendanceEligibility(
@@ -306,10 +386,39 @@ object GovtPortalHelper {
             requiredForCub = true
         ),
         GovtPortalFieldSpec(
+            id = "cf_govt_uid",
+            category = "Birth & Health",
+            labelEn = "CRVS / IPEMIS Student UID (Optional)",
+            labelBn = "CRVS / IPEMIS ইউনিক আইডি (ঐচ্ছিক)",
+            aliases = listOf("crvs", "ipemis uid", "student uid", "ইউনিক আইডি")
+        ),
+        GovtPortalFieldSpec(
+            id = "cf_govt_shift",
+            category = "Academic & Admission",
+            labelEn = "School Shift (1st / 2nd)",
+            labelBn = "শিফট (১ম / ২য় শিফট)",
+            aliases = listOf("shift", "শিফট")
+        ),
+        GovtPortalFieldSpec(
+            id = "cf_govt_adm_reg",
+            category = "Academic & Admission",
+            labelEn = "Admission Register No.",
+            labelBn = "ভর্তি রেজিস্টার নং",
+            aliases = listOf("admission reg", "admission no", "ভর্তি রেজিস্টার")
+        ),
+        GovtPortalFieldSpec(
+            id = "cf_govt_adm_year",
+            category = "Academic & Admission",
+            labelEn = "Admission Year",
+            labelBn = "ভর্তির বছর",
+            aliases = listOf("admission year", "ভর্তির বছর"),
+            fieldType = CustomFieldTypes.NUMBER
+        ),
+        GovtPortalFieldSpec(
             id = "cf_govt_gender",
             category = "Birth & Health",
-            labelEn = "Gender (Male/Female)",
-            labelBn = "লিঙ্গ (ছেলে/মেয়ে)",
+            labelEn = "Gender (Boy/Girl)",
+            labelBn = "লিঙ্গ (ছেলে/মেয়ে)",
             aliases = listOf("gender", "sex", "লিঙ্গ"),
             requiredForStipend = true,
             requiredForCub = true
@@ -333,6 +442,27 @@ object GovtPortalHelper {
             requiredForCub = true
         ),
         GovtPortalFieldSpec(
+            id = "cf_govt_disability",
+            category = "Birth & Health",
+            labelEn = "Disability / Special Needs",
+            labelBn = "প্রতিবন্ধকতা / বিশেষ চাহিদা",
+            aliases = listOf("disability", "special need", "প্রতিবন্ধ")
+        ),
+        GovtPortalFieldSpec(
+            id = "cf_govt_ethnic",
+            category = "Birth & Health",
+            labelEn = "Ethnic Minority",
+            labelBn = "ক্ষুদ্র নৃ-গোষ্ঠী",
+            aliases = listOf("ethnic", "minority", "নৃ-গোষ্ঠী")
+        ),
+        GovtPortalFieldSpec(
+            id = "cf_govt_father_name_bn",
+            category = "Family & Guardian",
+            labelEn = "Father's Name (Bangla)",
+            labelBn = "পিতার নাম (বাংলা)",
+            aliases = listOf("father name bn", "পিতার নাম বাংলা")
+        ),
+        GovtPortalFieldSpec(
             id = "cf_govt_father_nid",
             category = "Family & Guardian",
             labelEn = "Father NID (10/13/17-digit)",
@@ -342,13 +472,48 @@ object GovtPortalHelper {
             requiredForCub = false
         ),
         GovtPortalFieldSpec(
+            id = "cf_govt_father_dob",
+            category = "Family & Guardian",
+            labelEn = "Father's DOB (DD-MM-YYYY)",
+            labelBn = "পিতার জন্ম তারিখ",
+            aliases = listOf("father dob", "পিতার জন্ম তারিখ")
+        ),
+        GovtPortalFieldSpec(
+            id = "cf_govt_mother_name_bn",
+            category = "Family & Guardian",
+            labelEn = "Mother's Name (Bangla)",
+            labelBn = "মাতার নাম (বাংলা)",
+            aliases = listOf("mother name bn", "মাতার নাম বাংলা")
+        ),
+        GovtPortalFieldSpec(
             id = "cf_govt_mother_nid",
             category = "Family & Guardian",
             labelEn = "Mother NID (10/13/17-digit)",
             labelBn = "মাতার এনআইডি (NID)",
-            aliases = listOf("mother nid", "mother's nid", "মাতার nid", "মাতার এনআইডি", "মায়ের এনআইডি"),
+            aliases = listOf("mother nid", "mother's nid", "মাতার nid", "মাতার এনআইডি", "মায়ের এনআইডি", "মায়ের এনআইডি"),
             requiredForStipend = true,
             requiredForCub = false
+        ),
+        GovtPortalFieldSpec(
+            id = "cf_govt_mother_dob",
+            category = "Family & Guardian",
+            labelEn = "Mother's DOB (DD-MM-YYYY)",
+            labelBn = "মাতার জন্ম তারিখ",
+            aliases = listOf("mother dob", "মাতার জন্ম তারিখ")
+        ),
+        GovtPortalFieldSpec(
+            id = "cf_govt_guardian_name",
+            category = "Family & Guardian",
+            labelEn = "Guardian Name (If Other)",
+            labelBn = "অভিভাবকের নাম (প্রযোজ্য ক্ষেত্রে)",
+            aliases = listOf("guardian name", "অভিভাবকের নাম")
+        ),
+        GovtPortalFieldSpec(
+            id = "cf_govt_guardian_relation",
+            category = "Family & Guardian",
+            labelEn = "Relation with Student",
+            labelBn = "শিক্ষার্থীর সাথে সম্পর্ক",
+            aliases = listOf("relation", "সম্পর্ক")
         ),
         GovtPortalFieldSpec(
             id = "cf_govt_mfs_number",
@@ -369,13 +534,69 @@ object GovtPortalHelper {
             requiredForCub = false
         ),
         GovtPortalFieldSpec(
+            id = "cf_govt_mfs_nid_owner",
+            category = "Stipend & Books",
+            labelEn = "MFS Account Holder NID",
+            labelBn = "MFS অ্যাকাউন্টধারীর এনআইডি",
+            aliases = listOf("nid owner", "account holder", "অ্যাকাউন্টধারী")
+        ),
+        GovtPortalFieldSpec(
+            id = "cf_govt_village",
+            category = "Address Breakdown",
+            labelEn = "Village / Para",
+            labelBn = "গ্রাম / পাড়া",
+            aliases = listOf("village", "para", "গ্রাম")
+        ),
+        GovtPortalFieldSpec(
+            id = "cf_govt_ward",
+            category = "Address Breakdown",
+            labelEn = "Ward No.",
+            labelBn = "ওয়ার্ড নং",
+            aliases = listOf("ward", "ওয়ার্ড")
+        ),
+        GovtPortalFieldSpec(
+            id = "cf_govt_union",
+            category = "Address Breakdown",
+            labelEn = "Union / Pourashava",
+            labelBn = "ইউনিয়ন / পৌরসভা",
+            aliases = listOf("union", "pourashava", "ইউনিয়ন")
+        ),
+        GovtPortalFieldSpec(
+            id = "cf_govt_upazila",
+            category = "Address Breakdown",
+            labelEn = "Upazila / Thana",
+            labelBn = "উপজেলা / থানা",
+            aliases = listOf("upazila", "thana", "উপজেলা")
+        ),
+        GovtPortalFieldSpec(
+            id = "cf_govt_district",
+            category = "Address Breakdown",
+            labelEn = "District",
+            labelBn = "জেলা",
+            aliases = listOf("district", "জেলা")
+        ),
+        GovtPortalFieldSpec(
             id = "cf_govt_cub_pack",
-            category = "Co-Curricular",
-            labelEn = "Cub Pack / Six Name",
+            category = "Co-Curricular & Guidance",
+            labelEn = "Cub Pack / Sixer Name",
             labelBn = "কাব দল / ষষ্ঠকের নাম",
             aliases = listOf("cub", "pack", "scout", "কাব", "ষষ্ঠক"),
             requiredForStipend = false,
             requiredForCub = false
+        ),
+        GovtPortalFieldSpec(
+            id = "cf_govt_weaknesses",
+            category = "Co-Curricular & Guidance",
+            labelEn = "Student Weaknesses",
+            labelBn = "শিক্ষার্থীর দুর্বলতা",
+            aliases = listOf("weakness", "দুর্বলতা")
+        ),
+        GovtPortalFieldSpec(
+            id = "cf_govt_improvement_notes",
+            category = "Co-Curricular & Guidance",
+            labelEn = "Improvement & Support Notes",
+            labelBn = "উন্নতির পরিকল্পনা ও নোট",
+            aliases = listOf("improvement", "support note", "উন্নতি")
         )
     )
 
@@ -1206,6 +1427,7 @@ object GovtPortalHelper {
 
         val payload = JSONObject().apply {
             put("uniqueId", student.uniqueStudentId)
+            put("crvsUid", resolved["cf_govt_uid"].orEmpty())
             put("nameEn", student.studentNameEn.ifBlank { student.primaryName() })
             put("nameBn", student.studentNameBn.ifBlank { student.primaryName() })
             put("dob", student.dateOfBirth)
@@ -1216,12 +1438,29 @@ object GovtPortalHelper {
             put("gender", resolved["cf_govt_gender"].orEmpty())
             put("religion", resolved["cf_govt_religion"].orEmpty())
             put("bloodGroup", resolved["cf_govt_blood_group"].orEmpty())
+            put("shift", resolved["cf_govt_shift"].orEmpty())
+            put("admissionReg", resolved["cf_govt_adm_reg"].orEmpty())
+            put("admissionYear", resolved["cf_govt_adm_year"].orEmpty())
             put("fatherName", student.fatherNameEn)
+            put("fatherNameBn", resolved["cf_govt_father_name_bn"].orEmpty())
             put("fatherNid", fNid)
+            put("fatherDob", resolved["cf_govt_father_dob"].orEmpty())
             put("motherName", student.motherNameEn)
+            put("motherNameBn", resolved["cf_govt_mother_name_bn"].orEmpty())
             put("motherNid", mNid)
+            put("motherDob", resolved["cf_govt_mother_dob"].orEmpty())
+            put("guardianName", resolved["cf_govt_guardian_name"].orEmpty())
+            put("guardianRelation", resolved["cf_govt_guardian_relation"].orEmpty())
             put("phone", phone)
             put("mfsProvider", resolved["cf_govt_mfs_provider"].orEmpty())
+            put("mfsNidOwner", resolved["cf_govt_mfs_nid_owner"].orEmpty())
+            put("disability", resolved["cf_govt_disability"].orEmpty())
+            put("ethnic", resolved["cf_govt_ethnic"].orEmpty())
+            put("village", resolved["cf_govt_village"].orEmpty())
+            put("ward", resolved["cf_govt_ward"].orEmpty())
+            put("union", resolved["cf_govt_union"].orEmpty())
+            put("upazila", resolved["cf_govt_upazila"].orEmpty())
+            put("district", resolved["cf_govt_district"].orEmpty())
             put("cubPack", resolved["cf_govt_cub_pack"].orEmpty())
             put("address", student.effectiveAddress())
             put("className", student.classLevel)

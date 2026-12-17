@@ -335,6 +335,101 @@ object HolidayCalendarEvaluator {
         return out.distinctBy { it.id }
     }
 
+    fun formatUtcMillisToIso(utcMillis: Long): String {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"), Locale.US)
+        cal.timeInMillis = utcMillis
+        return formatCalIso(cal)
+    }
+
+    /**
+     * Parses structured spreadsheet tables (e.g. from Excel .xlsx or CSV sheets) into DpeHolidayEntry records.
+     * Supports header-driven columns (`Start Date`/`Date`, `End Date`, `Title BN`/`Reason`, `Title EN`) as well
+     * as headerless rows starting with valid dates.
+     */
+    fun parseHolidaysFromTables(
+        sheets: List<Pair<String, List<List<String>>>>,
+        schoolId: String,
+        actorName: String = "Admin"
+    ): List<DpeHolidayEntry> {
+        val cleanSchool = normalizeSchoolId(schoolId)
+        val out = mutableListOf<DpeHolidayEntry>()
+        sheets.forEach { (sheetName, rows) ->
+            if (rows.isEmpty()) return@forEach
+            val isOfficeSetupSheet = sheetName.contains("Config", ignoreCase = true) ||
+                sheetName.contains("Office_Setup", ignoreCase = true)
+            // Find header row in first 5 rows
+            var headerIdx = -1
+            var startCol = -1
+            var endCol = -1
+            var titleBnCol = -1
+            var titleEnCol = -1
+            var categoryCol = -1
+            var typeCol = -1
+
+            for (rIdx in 0 until minOf(rows.size, 6)) {
+                val r = rows[rIdx]
+                r.forEachIndexed { cIdx, cell ->
+                    val lc = cell.trim().lowercase(Locale.US)
+                    if (lc.isBlank()) return@forEachIndexed
+                    when {
+                        lc == "type" || lc == "record type" -> typeCol = cIdx
+                        lc.contains("start") || lc == "from" || lc == "from date" || lc == "date" || lc == "তারিখ" || lc == "শুরুর তারিখ" ->
+                            if (startCol < 0) startCol = cIdx
+                        lc.contains("end") || lc == "to" || lc == "to date" || lc == "শেষ তারিখ" ->
+                            if (endCol < 0) endCol = cIdx
+                        lc.contains("title bn") || lc.contains("bangla") || lc.contains("reason") || lc.contains("ছুটির কারণ") || lc == "ছুটি" ->
+                            if (titleBnCol < 0) titleBnCol = cIdx
+                        lc.contains("title en") || lc.contains("english") ->
+                            if (titleEnCol < 0) titleEnCol = cIdx
+                        lc == "title" || lc == "holiday" || lc == "name" || lc == "description" ->
+                            if (titleBnCol < 0) titleBnCol = cIdx else if (titleEnCol < 0) titleEnCol = cIdx
+                        lc == "category" -> categoryCol = cIdx
+                    }
+                }
+                if (startCol >= 0 && (titleBnCol >= 0 || titleEnCol >= 0)) {
+                    headerIdx = rIdx
+                    break
+                } else {
+                    startCol = -1; endCol = -1; titleBnCol = -1; titleEnCol = -1; categoryCol = -1; typeCol = -1
+                }
+            }
+
+            if (headerIdx >= 0) {
+                for (rIdx in (headerIdx + 1) until rows.size) {
+                    val row = rows[rIdx]
+                    if (isOfficeSetupSheet && typeCol >= 0) {
+                        val tVal = row.getOrNull(typeCol)?.trim().orEmpty()
+                        if (!tVal.equals("DPE_HOLIDAY", ignoreCase = true) && !tVal.equals("HOLIDAY", ignoreCase = true)) {
+                            continue
+                        }
+                    }
+                    val startIso = normalizeIsoDate(row.getOrNull(startCol)) ?: continue
+                    val endIso = normalizeIsoDate(row.getOrNull(endCol)) ?: startIso
+                    val rawBn = row.getOrNull(titleBnCol)?.trim().orEmpty()
+                    val rawEn = row.getOrNull(titleEnCol)?.trim().orEmpty()
+                    val titleBn = rawBn.ifBlank { rawEn }.ifBlank { "সরকারি ছুটি" }
+                    val titleEn = rawEn.ifBlank { rawBn }.ifBlank { "DPE Holiday" }
+                    val category = row.getOrNull(categoryCol)?.trim()?.ifBlank { "DPE_HOLIDAY" } ?: "DPE_HOLIDAY"
+                    out += DpeHolidayEntry(
+                        id = docIdForHoliday(startIso, endIso, titleBn),
+                        schoolId = cleanSchool,
+                        titleBn = titleBn,
+                        titleEn = titleEn,
+                        startDate = startIso,
+                        endDate = endIso,
+                        category = category,
+                        createdByName = actorName
+                    )
+                }
+            } else if (!isOfficeSetupSheet) {
+                // Headerless spreadsheet fallback: parse row text lines
+                val joined = rows.joinToString("\n") { r -> r.filter { it.isNotBlank() }.joinToString(",") }
+                out += parseHolidaysFromCsvOrText(joined, cleanSchool, actorName)
+            }
+        }
+        return out.distinctBy { it.id }
+    }
+
     fun docIdForHoliday(startIso: String, endIso: String, title: String): String {
         val s = startIso.replace("-", "")
         val e = endIso.replace("-", "")

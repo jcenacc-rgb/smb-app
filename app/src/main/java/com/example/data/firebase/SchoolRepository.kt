@@ -12,6 +12,7 @@ import com.example.data.model.ChangeEntityTypes
 import com.example.data.model.ChangeStatuses
 import com.example.data.model.ClassLevels
 import com.example.data.model.CustomFieldDef
+import com.example.data.model.CustomGovtPortal
 import com.example.data.model.DpeHolidayEntry
 import com.example.data.model.ExamDefaults
 import com.example.data.model.ExamTermConfig
@@ -50,6 +51,8 @@ import com.example.data.model.TeacherRoles
 import com.example.data.model.WriteVersionGuard
 import com.example.data.model.generateShortId
 import com.example.data.model.normalizeSchoolId
+import com.example.export.ExcelBackupManager
+import com.example.export.RestoreModuleScope
 import com.google.android.gms.tasks.Task
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -1602,18 +1605,23 @@ class SchoolRepository(
         customFieldsToUpsert: List<CustomFieldDef>,
         actorName: String,
         replaceMatchedExisting: Boolean = true,
+        restoreScopes: Set<RestoreModuleScope> = setOf(RestoreModuleScope.FULL),
         attendanceLogsToUpsert: List<AttendanceLog> = emptyList(),
         routinesToUpsert: List<SchoolRoutineDoc> = emptyList(),
         lessonPlansToUpsert: List<LessonPlanRecord> = emptyList(),
         holidaysToUpsert: List<DpeHolidayEntry> = emptyList(),
         teacherLeavesToUpsert: List<TeacherLeaveProxyRecord> = emptyList(),
         parentNoticesToUpsert: List<ParentNotice> = emptyList(),
-        schoolLifePhotosToUpsert: List<SchoolLifePhotoRecord> = emptyList()
+        schoolLifePhotosToUpsert: List<SchoolLifePhotoRecord> = emptyList(),
+        customPortalsToUpsert: List<CustomGovtPortal> = emptyList()
     ): Result<Triple<Int, Int, Int>> {
         val cleanId = requireSchoolId(schoolId)
         val path = "schools/$cleanId"
         return try {
             val schoolRef = schoolDoc(cleanId)
+            val existingByUniqueId = existingStudents
+                .filter { it.uniqueStudentId.isNotBlank() }
+                .associateBy { it.uniqueStudentId.trim().uppercase() }
             val existingByMatchKey = existingStudents.associateBy { s ->
                 "${s.academicYear}|${s.classLevel.lowercase()}|${s.rollNumber.trim().lowercase()}|${s.primaryName().trim().lowercase()}"
             }
@@ -1644,32 +1652,49 @@ class SchoolRepository(
             val stuCol = schoolRef.collection("students")
             val markCol = schoolRef.collection("studentMarks")
             var stuCount = 0
+            val effectiveScopes = restoreScopes.ifEmpty { setOf(RestoreModuleScope.FULL) }
+            val shouldWriteExamMarksScope =
+                RestoreModuleScope.FULL in effectiveScopes || RestoreModuleScope.EXAM_MARKS in effectiveScopes
             students.chunked(300).forEach { chunk ->
                 val batch = db.batch()
                 chunk.forEach { incoming ->
-                    if (incoming.primaryName().isBlank()) return@forEach
+                    val uidKey = incoming.uniqueStudentId.trim().uppercase()
                     val matchKey = "${incoming.academicYear}|${incoming.classLevel.lowercase()}|${incoming.rollNumber.trim().lowercase()}|${incoming.primaryName().trim().lowercase()}"
-                    val existing = if (replaceMatchedExisting) existingByMatchKey[matchKey] else null
+                    val existing = if (replaceMatchedExisting) {
+                        uidKey.takeIf { it.isNotBlank() }?.let { existingByUniqueId[it] } ?: existingByMatchKey[matchKey]
+                    } else null
+                    if (existing == null && incoming.primaryName().isBlank()) return@forEach
+
                     val normalizedIncoming = incoming.copy(
-                        rollNumber = incoming.rollNumber.ifBlank { "01" },
                         lastUpdatedByName = actorName.ifBlank { "Backup Restore" }
                     )
+                    val finalStudent = if (existing != null) {
+                        ExcelBackupManager.mergeStudentForRestore(
+                            existing = existing,
+                            incoming = normalizedIncoming,
+                            scopes = effectiveScopes
+                        ).copy(lastUpdatedByName = actorName.ifBlank { "Backup Restore" })
+                    } else {
+                        normalizedIncoming.copy(
+                            rollNumber = normalizedIncoming.rollNumber.ifBlank { "01" }
+                        )
+                    }
                     val targetDocRef = if (existing != null && existing.id.isNotBlank()) {
-                        batch.update(stuCol.document(existing.id), normalizedIncoming.toMutableFieldMap())
+                        batch.update(stuCol.document(existing.id), finalStudent.toMutableFieldMap())
                         stuCol.document(existing.id)
                     } else {
-                        val ref = if (normalizedIncoming.id.isNotBlank()) stuCol.document(normalizedIncoming.id) else stuCol.document()
-                        batch.set(ref, normalizedIncoming.toCreateMapForSchool(cleanId, actorName), SetOptions.merge())
+                        val ref = if (finalStudent.id.isNotBlank()) stuCol.document(finalStudent.id) else stuCol.document()
+                        batch.set(ref, finalStudent.toCreateMapForSchool(cleanId, actorName), SetOptions.merge())
                         ref
                     }
-                    if (normalizedIncoming.examResults.isNotEmpty()) {
+                    if (finalStudent.examResults.isNotEmpty() && (existing == null || shouldWriteExamMarksScope)) {
                         val markRec = StudentMarkRecord(
                             id = targetDocRef.id,
                             schoolId = cleanId,
                             studentDocId = targetDocRef.id,
-                            uniqueStudentId = normalizedIncoming.uniqueStudentId,
-                            academicYear = normalizedIncoming.academicYear,
-                            marks = normalizedIncoming.examResults,
+                            uniqueStudentId = finalStudent.uniqueStudentId,
+                            academicYear = finalStudent.academicYear,
+                            marks = finalStudent.examResults,
                             updatedByName = actorName.ifBlank { "Backup Restore" }
                         )
                         batch.set(
@@ -1757,6 +1782,16 @@ class SchoolRepository(
                         .set(photo.toWriteMap(cleanId, includeCreatedAt = true), SetOptions.merge())
                         .awaitWriteOfflineSafe()
                 }
+            }
+
+            // Upsert custom government portal websites if present in Office Setup backup
+            if (customPortalsToUpsert.isNotEmpty()) {
+                val wsSnap = runCatching { schoolRef.get().await() }.getOrNull()
+                val existingPortals = wsSnap?.let { FirestoreSafeParser.parseSchoolWorkspace(it)?.customGovtPortals }.orEmpty()
+                val mergedPortals = (existingPortals + customPortalsToUpsert)
+                    .distinctBy { it.url.trim().lowercase().ifBlank { it.id } }
+                    .take(40)
+                updateWorkspaceCustomPortals(cleanId, mergedPortals)
             }
 
             schoolRef.update(
@@ -2598,6 +2633,62 @@ class SchoolRepository(
             schoolDoc(cleanId).update(
                 mapOf(
                     "stipendAttendanceThresholdPct" to safePct,
+                    "appVersion" to WriteVersionGuard.APP_WRITE_VERSION,
+                    "updatedByRole" to WriteVersionGuard.UPDATED_BY_ROLE_ADMIN,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).awaitWriteOfflineSafe()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateWorkspaceCustomDropdownOptions(
+        schoolId: String,
+        customDropdownOptions: Map<String, List<String>>
+    ): Result<Unit> {
+        val cleanId = requireSchoolId(schoolId)
+        val path = "schools/$cleanId"
+        return try {
+            val cleanMap = customDropdownOptions
+                .filterKeys { it.isNotBlank() }
+                .mapValues { (_, list) ->
+                    list.map { it.trim().take(80) }.filter { it.isNotBlank() }.distinct().take(60)
+                }
+            schoolDoc(cleanId).update(
+                mapOf(
+                    "customDropdownOptions" to cleanMap,
+                    "appVersion" to WriteVersionGuard.APP_WRITE_VERSION,
+                    "updatedByRole" to WriteVersionGuard.UPDATED_BY_ROLE_ADMIN,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).awaitWriteOfflineSafe()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateWorkspaceCustomPortals(
+        schoolId: String,
+        portals: List<CustomGovtPortal>
+    ): Result<Unit> {
+        val cleanId = requireSchoolId(schoolId)
+        val path = "schools/$cleanId"
+        return try {
+            val cleanList = portals.take(40).map { it.toMap() }
+            schoolDoc(cleanId).update(
+                mapOf(
+                    "customGovtPortals" to cleanList,
+                    "appVersion" to WriteVersionGuard.APP_WRITE_VERSION,
+                    "updatedByRole" to WriteVersionGuard.UPDATED_BY_ROLE_ADMIN,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).awaitWriteOfflineSafe()

@@ -663,9 +663,14 @@ fun StudentProfileScreen(
                                         }
                                     }
 
+                                    val shiftVal = student.shiftLabel()
+                                    val classRollDisplay = buildString {
+                                        append("${strings.localizeClass(student.classLevel)} • Roll ${student.rollNumber.ifBlank { "—" }}")
+                                        if (shiftVal.isNotBlank()) append(" • $shiftVal")
+                                    }
                                     ProfileHeaderInfoLine(
-                                        label = if (isBangla) "শ্রেণি ও রোল" else "Class & Roll",
-                                        value = "${strings.localizeClass(student.classLevel)} • Roll ${student.rollNumber.ifBlank { "—" }}"
+                                        label = if (isBangla) "শ্রেণি, রোল ও শিফট" else "Class & Roll",
+                                        value = classRollDisplay
                                     )
                                     ProfileHeaderInfoLine(
                                         label = if (isBangla) "পিতার নাম" else "Father",

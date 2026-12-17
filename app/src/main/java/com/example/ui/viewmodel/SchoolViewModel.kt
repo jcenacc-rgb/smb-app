@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -21,10 +22,12 @@ import com.example.data.model.ChangeEntityTypes
 import com.example.data.model.ChangeStatuses
 import com.example.data.model.ClassLevels
 import com.example.data.model.CustomFieldDef
+import com.example.data.model.CustomGovtPortal
 import com.example.data.model.DpeHolidayEntry
 import com.example.data.model.ExamDefaults
 import com.example.data.model.ExamResultCalculator
 import com.example.data.model.ExamTermConfig
+import com.example.data.model.GovtPortalHelper
 import com.example.data.model.GuardianAccountMember
 import com.example.data.model.HolidayCalendarEvaluator
 import com.example.data.model.LessonPlanRecord
@@ -227,6 +230,63 @@ class SchoolViewModel(
     val schoolWorkspaceState: StateFlow<UiState<SchoolWorkspace?>> =
         repository.observeSchoolWorkspace(schoolId)
             .toUiStateFlow("Failed to load school workspace")
+
+    private val _localCustomDropdownOptions = MutableStateFlow(
+        storedAppContext?.let { AppPreferences.loadCustomDropdownOptions(it, schoolId) }.orEmpty()
+    )
+
+    val customDropdownOptionsState: StateFlow<Map<String, List<String>>> =
+        combine(schoolWorkspaceState, _localCustomDropdownOptions) { wsState, localMap ->
+            val remoteMap = (wsState as? UiState.Success)?.data?.customDropdownOptions.orEmpty()
+            val allKeys = (localMap.keys + remoteMap.keys).distinct()
+            val merged = linkedMapOf<String, List<String>>()
+            allKeys.forEach { key ->
+                val list = (remoteMap[key].orEmpty() + localMap[key].orEmpty())
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinctBy { it.lowercase() }
+                if (list.isNotEmpty()) merged[key] = list
+            }
+            if (remoteMap.isNotEmpty()) {
+                storedAppContext?.let { ctx ->
+                    AppPreferences.saveCustomDropdownOptions(ctx, schoolId, merged)
+                }
+            }
+            merged
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = _localCustomDropdownOptions.value
+        )
+
+    private val _localCustomPortals = MutableStateFlow(
+        storedAppContext?.let { AppPreferences.loadCustomGovtPortals(it, schoolId) }.orEmpty()
+    )
+
+    val customGovtPortalsState: StateFlow<List<CustomGovtPortal>> =
+        combine(schoolWorkspaceState, _localCustomPortals) { wsState, localList ->
+            val wsData = (wsState as? UiState.Success)?.data
+            val resolved = if (wsData != null) {
+                val merged = (wsData.customGovtPortals + localList)
+                    .filter { it.name.isNotBlank() && CustomGovtPortal.sanitizePortalUrl(it.url).isNotBlank() }
+                    .distinctBy { it.id.ifBlank { it.url.lowercase() } }
+                if (wsData.customGovtPortals.isNotEmpty()) {
+                    storedAppContext?.let { ctx ->
+                        AppPreferences.saveCustomGovtPortals(ctx, schoolId, wsData.customGovtPortals)
+                    }
+                    wsData.customGovtPortals
+                } else {
+                    merged
+                }
+            } else {
+                localList
+            }
+            resolved
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = _localCustomPortals.value
+        )
 
     private val initialCachedIsAdmin: Boolean = storedAppContext?.let { ctx ->
         AppPreferences.loadCachedIsAdmin(ctx, schoolId, teacherPhone)
@@ -1235,29 +1295,43 @@ class SchoolViewModel(
         onSuccess: () -> Unit = {}
     ) {
         if (!requireAdminWriteAccess()) return
-        val currentStudents = (studentsState.value as? UiState.Success)?.data ?: emptyList()
+        val existingPool = allYearsStudentsState.value.ifEmpty {
+            (studentsState.value as? UiState.Success)?.data ?: emptyList()
+        }
+        savePreOperationSnapshot("Before Relational Backup Restore")
         viewModelScope.launch {
             _isSaving.value = true
             val result = repository.restoreBackupData(
                 schoolId = schoolId,
                 students = parsed.students,
-                existingStudents = currentStudents,
+                existingStudents = existingPool,
                 subjectsToUpsert = parsed.subjectsToUpsert,
                 customFieldsToUpsert = parsed.customFieldsToUpsert,
                 actorName = activeActorName(),
                 replaceMatchedExisting = parsed.replaceMatchedExisting,
+                restoreScopes = parsed.restoreScopes,
                 attendanceLogsToUpsert = parsed.attendanceLogsToUpsert,
                 routinesToUpsert = parsed.routinesToUpsert,
                 lessonPlansToUpsert = parsed.lessonPlansToUpsert,
                 holidaysToUpsert = parsed.holidaysToUpsert,
                 teacherLeavesToUpsert = parsed.teacherLeavesToUpsert,
                 parentNoticesToUpsert = parsed.parentNoticesToUpsert,
-                schoolLifePhotosToUpsert = parsed.schoolLifePhotosToUpsert
+                schoolLifePhotosToUpsert = parsed.schoolLifePhotosToUpsert,
+                customPortalsToUpsert = parsed.customPortalsToUpsert
             )
             _isSaving.value = false
             result.onSuccess { (stuCount, subCount, cfCount) ->
                 val targetYear = parsed.students.firstOrNull()?.academicYear?.toInt()
                 if (targetYear != null) _selectedYear.value = targetYear
+                if (parsed.customPortalsToUpsert.isNotEmpty()) {
+                    val mergedPortals = (customGovtPortalsState.value + parsed.customPortalsToUpsert)
+                        .distinctBy { it.url.trim().lowercase().ifBlank { it.id } }
+                        .take(40)
+                    _localCustomPortals.value = mergedPortals
+                    storedAppContext?.let { ctx ->
+                        AppPreferences.saveCustomGovtPortals(ctx, schoolId, mergedPortals)
+                    }
+                }
                 val extras = buildList {
                     if (parsed.attendanceLogsToUpsert.isNotEmpty()) add("${parsed.attendanceLogsToUpsert.size} attendance log(s)")
                     if (parsed.routinesToUpsert.isNotEmpty()) add("${parsed.routinesToUpsert.size} routine(s)")
@@ -1266,6 +1340,7 @@ class SchoolViewModel(
                     if (parsed.teacherLeavesToUpsert.isNotEmpty()) add("${parsed.teacherLeavesToUpsert.size} leave/proxy(s)")
                     if (parsed.parentNoticesToUpsert.isNotEmpty()) add("${parsed.parentNoticesToUpsert.size} notice(s)")
                     if (parsed.schoolLifePhotosToUpsert.isNotEmpty()) add("${parsed.schoolLifePhotosToUpsert.size} gallery photo(s)")
+                    if (parsed.customPortalsToUpsert.isNotEmpty()) add("${parsed.customPortalsToUpsert.size} portal(s)")
                 }
                 val extraSuffix = if (extras.isEmpty()) "" else " + ${extras.joinToString(", ")}"
                 _feedbackMessage.value = "Restored $stuCount student(s), $subCount subject(s), $cfCount field(s)$extraSuffix from ${parsed.formatLabel}"
@@ -1417,6 +1492,95 @@ class SchoolViewModel(
                 _feedbackMessage.value = "Stipend attendance threshold updated to ${pct.coerceIn(50L, 100L)}%."
             }.onFailure { err ->
                 _feedbackMessage.value = err.message ?: "Could not update stipend threshold."
+            }
+        }
+    }
+
+    fun addCustomDropdownOption(
+        fieldId: String,
+        label: String,
+        newOption: String
+    ) {
+        if (!requireAdminWriteAccess()) return
+        val cleanOpt = newOption.trim().take(80)
+        if (cleanOpt.isBlank()) return
+        val bucketKey = GovtPortalHelper.canonicalDropdownBucketKey(fieldId, label)
+        val currentMap = customDropdownOptionsState.value.toMutableMap()
+        val existingList = currentMap[bucketKey].orEmpty()
+        if (existingList.any { it.equals(cleanOpt, ignoreCase = true) }) {
+            _feedbackMessage.value = "'$cleanOpt' is already in this dropdown."
+            return
+        }
+        currentMap[bucketKey] = (existingList + cleanOpt).distinctBy { it.lowercase() }.take(60)
+        _localCustomDropdownOptions.value = currentMap
+        storedAppContext?.let { ctx ->
+            AppPreferences.saveCustomDropdownOptions(ctx, schoolId, currentMap)
+        }
+        viewModelScope.launch {
+            val res = repository.updateWorkspaceCustomDropdownOptions(schoolId, currentMap)
+            res.onSuccess {
+                _feedbackMessage.value = "Added '$cleanOpt' to dropdown options."
+            }.onFailure { err ->
+                _feedbackMessage.value = err.message ?: "Saved locally; will sync when online."
+            }
+        }
+    }
+
+    fun upsertCustomGovtPortal(portal: CustomGovtPortal) {
+        if (!requireAdminWriteAccess()) return
+        val cleanName = portal.name.trim().take(80)
+        val cleanUrl = CustomGovtPortal.sanitizePortalUrl(portal.url).take(500)
+        if (cleanName.isBlank() || cleanUrl.isBlank()) {
+            _feedbackMessage.value = "Enter a valid website name and https:// URL."
+            return
+        }
+        val effectiveId = portal.id.ifBlank { "portal_${System.currentTimeMillis()}" }
+        val normalized = CustomGovtPortal(
+            id = effectiveId,
+            name = cleanName,
+            url = cleanUrl,
+            createdAtMs = portal.createdAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+        )
+        val currentList = customGovtPortalsState.value.toMutableList()
+        val idx = currentList.indexOfFirst { it.id == effectiveId }
+        if (idx >= 0) {
+            currentList[idx] = normalized
+        } else {
+            currentList += normalized
+        }
+        val trimmedList = currentList.take(40)
+        _localCustomPortals.value = trimmedList
+        storedAppContext?.let { ctx ->
+            AppPreferences.saveCustomGovtPortals(ctx, schoolId, trimmedList)
+        }
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.updateWorkspaceCustomPortals(schoolId, trimmedList)
+            _isSaving.value = false
+            res.onSuccess {
+                _feedbackMessage.value = "Saved portal '${normalized.name}'."
+            }.onFailure { err ->
+                _feedbackMessage.value = err.message ?: "Saved website locally; will sync when online."
+            }
+        }
+    }
+
+    fun deleteCustomGovtPortal(portalId: String) {
+        if (!requireAdminWriteAccess()) return
+        if (portalId.isBlank()) return
+        val nextList = customGovtPortalsState.value.filterNot { it.id == portalId }
+        _localCustomPortals.value = nextList
+        storedAppContext?.let { ctx ->
+            AppPreferences.saveCustomGovtPortals(ctx, schoolId, nextList)
+        }
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.updateWorkspaceCustomPortals(schoolId, nextList)
+            _isSaving.value = false
+            res.onSuccess {
+                _feedbackMessage.value = "Removed custom portal website."
+            }.onFailure { err ->
+                _feedbackMessage.value = err.message ?: "Updated locally; will sync when online."
             }
         }
     }
@@ -3415,6 +3579,47 @@ Update/build the complete bilingual (Bangla + English) companion school manageme
             return
         }
         saveHolidayEntries(parsed, onSuccess)
+    }
+
+    fun importDpeHolidaysFromUri(context: Context, uri: Uri, onSuccess: () -> Unit = {}) {
+        if (!requireAdminWriteAccess()) return
+        viewModelScope.launch {
+            _isSaving.value = true
+            val parsedEntries = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: return@runCatching emptyList()
+                    val workbook = com.example.export.ExcelBackupManager.parseRawWorkbookFromBytes(
+                        bytes = bytes,
+                        defaultAcademicYear = _selectedYear.value,
+                        existingSubjects = emptyList(),
+                        existingCustomFields = emptyList()
+                    )
+                    val sheetTables = workbook.sheets.map { it.sheetName to it.rows }
+                    val fromTables = HolidayCalendarEvaluator.parseHolidaysFromTables(
+                        sheets = sheetTables,
+                        schoolId = schoolId,
+                        actorName = activeActorName()
+                    )
+                    if (fromTables.isNotEmpty()) {
+                        fromTables
+                    } else {
+                        val rawText = bytes.toString(Charsets.UTF_8)
+                        HolidayCalendarEvaluator.parseHolidaysFromCsvOrText(
+                            rawInput = rawText,
+                            schoolId = schoolId,
+                            actorName = activeActorName()
+                        )
+                    }
+                }.getOrElse { emptyList() }
+            }
+            _isSaving.value = false
+            if (parsedEntries.isEmpty()) {
+                _feedbackMessage.value = "No valid holiday rows (Date / Start Date & Title) found in selected file."
+            } else {
+                saveHolidayEntries(parsedEntries, onSuccess)
+            }
+        }
     }
 
     fun deleteHolidayEntry(holidayId: String) {

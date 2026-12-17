@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,6 +55,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ClassLevels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import com.example.data.model.CustomFieldDef
 import com.example.data.model.CustomFieldTypes
 import com.example.data.model.GovtPortalHelper
@@ -62,6 +70,7 @@ import com.example.data.model.StudentRecord
 import com.example.data.model.SubjectDefinition
 import com.example.data.model.SubjectFieldDef
 import com.example.ui.components.CameraPhotoBackgroundDialog
+import com.example.ui.components.DocumentScannerDialog
 import com.example.ui.components.FlexibleChipSelector
 import com.example.ui.components.FlexibleFieldInput
 import com.example.ui.i18n.AppLanguage
@@ -78,6 +87,10 @@ fun FixedCoreSectionFields(
     student: StudentRecord,
     expandAllDetails: Boolean,
     schoolId: String = "",
+    customFields: List<CustomFieldDef> = emptyList(),
+    customDropdownOptions: Map<String, List<String>> = emptyMap(),
+    isAdmin: Boolean = true,
+    onAddCustomDropdownOption: (fieldId: String, label: String, newOption: String) -> Unit = { _, _, _ -> },
     pendingPhotoBase64: String? = null,
     pendingPhotoDeleted: Boolean = false,
     onPhotoChanged: (base64: String?, deleted: Boolean) -> Unit = { _, _ -> },
@@ -151,6 +164,8 @@ fun FixedCoreSectionFields(
     val launchContactPicker = rememberContactPhonePicker { pickedPhone ->
         onChange(student.copy(guardianPhone = pickedPhone))
     }
+    var showDocumentScanner by remember { mutableStateOf(false) }
+    var showGovtProfileCard by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Surface(
@@ -262,97 +277,160 @@ fun FixedCoreSectionFields(
             }
         }
 
-        FlexibleFieldInput(
-            fieldKey = "fixed_name_bn",
-            badgeLabel = "Fixed",
-            label = if (strings.language == com.example.ui.i18n.AppLanguage.BN) {
-                "শিক্ষার্থীর নাম (বাংলা)"
-            } else {
-                "Student Name (Bangla / বাংলা নাম)"
-            },
-            value = student.studentNameBn,
-            onValueChange = { onChange(student.copy(studentNameBn = it)) },
-            detailNote = student.noteForKey("fixed_name_bn"),
-            onDetailNoteChange = { onChange(student.withNoteForKey("fixed_name_bn", it)) },
-            forceExpandDetail = expandAllDetails,
-            placeholder = "যেমন: নুসরাত জাহান মিম",
-            required = true,
-            allowClear = false
-        )
-        FlexibleFieldInput(
-            fieldKey = "fixed_name_en",
-            badgeLabel = "Fixed",
-            label = if (strings.language == com.example.ui.i18n.AppLanguage.BN) {
-                "শিক্ষার্থীর নাম (ইংরেজি - ঐচ্ছিক)"
-            } else {
-                "Student Name (English — Optional)"
-            },
-            value = student.studentNameEn,
-            onValueChange = { onChange(student.copy(studentNameEn = it)) },
-            detailNote = student.noteForKey("fixed_name_en"),
-            onDetailNoteChange = { onChange(student.withNoteForKey("fixed_name_en", it)) },
-            forceExpandDetail = expandAllDetails,
-            placeholder = "e.g. Nusrat Jahan Mim (Optional)"
-        )
-        FlexibleFieldInput(
-            fieldKey = "fixed_father",
-            badgeLabel = "Fixed",
-            label = "Father's Name",
-            value = student.fatherNameEn,
-            onValueChange = { onChange(student.copy(fatherNameEn = it)) },
-            detailNote = student.noteForKey("fixed_father"),
-            onDetailNoteChange = { onChange(student.withNoteForKey("fixed_father", it)) },
-            forceExpandDetail = expandAllDetails,
-            placeholder = "Father's full name"
-        )
-        FlexibleFieldInput(
-            fieldKey = "fixed_mother",
-            badgeLabel = "Fixed",
-            label = "Mother's Name",
-            value = student.motherNameEn,
-            onValueChange = { onChange(student.copy(motherNameEn = it)) },
-            detailNote = student.noteForKey("fixed_mother"),
-            onDetailNoteChange = { onChange(student.withNoteForKey("fixed_mother", it)) },
-            forceExpandDetail = expandAllDetails,
-            placeholder = "Mother's full name"
-        )
-        FlexibleFieldInput(
-            fieldKey = "fixed_dob",
-            badgeLabel = "Fixed",
-            label = "Date of Birth",
-            value = student.dateOfBirth,
-            onValueChange = { onChange(student.copy(dateOfBirth = it)) },
-            detailNote = student.noteForKey("fixed_dob"),
-            onDetailNoteChange = { onChange(student.withNoteForKey("fixed_dob", it)) },
-            forceExpandDetail = expandAllDetails,
-            placeholder = "DD/MM/YYYY"
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            FlexibleFieldInput(
-                fieldKey = "fixed_phone",
-                badgeLabel = "Fixed",
-                label = strings.phoneNumberLabel,
-                value = student.guardianPhone,
-                onValueChange = { onChange(student.copy(guardianPhone = it)) },
-                detailNote = student.noteForKey("fixed_phone"),
-                onDetailNoteChange = { onChange(student.withNoteForKey("fixed_phone", it)) },
-                forceExpandDetail = expandAllDetails,
-                placeholder = "01XXXXXXXXX",
-                keyboardType = KeyboardType.Phone,
-                modifier = Modifier.weight(1f)
-            )
+        if (isAdmin) {
+            val isBnScan = LocalAppLanguage.current == AppLanguage.BN
             FilledTonalButton(
-                onClick = launchContactPicker,
+                onClick = { showDocumentScanner = true },
                 modifier = Modifier
-                    .padding(top = 6.dp)
-                    .height(54.dp)
-                    .testTag("editor_pick_contact_phone")
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("editor_scan_document_button")
             ) {
-                Icon(Icons.Rounded.Contacts, contentDescription = strings.pickFromContacts, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (isBnScan) "📷 কাগজ স্ক্যান করুন (Scan BRN / NID)" else "📷 Scan BRN / NID / Mobile (Offline OCR)",
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
+        }
+
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isTwoCol = maxWidth >= 600.dp
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                val nameBnInput: @Composable (Modifier) -> Unit = { mod ->
+                    FlexibleFieldInput(
+                        fieldKey = "fixed_name_bn",
+                        badgeLabel = "Fixed",
+                        label = if (strings.language == com.example.ui.i18n.AppLanguage.BN) {
+                            "শিক্ষার্থীর নাম (বাংলা)"
+                        } else {
+                            "Student Name (Bangla / বাংলা নাম)"
+                        },
+                        value = student.studentNameBn,
+                        onValueChange = { onChange(student.copy(studentNameBn = it)) },
+                        detailNote = student.noteForKey("fixed_name_bn"),
+                        onDetailNoteChange = { onChange(student.withNoteForKey("fixed_name_bn", it)) },
+                        forceExpandDetail = expandAllDetails,
+                        placeholder = "যেমন: নুসরাত জাহান মিম",
+                        required = true,
+                        allowClear = false,
+                        modifier = mod
+                    )
+                }
+                val nameEnInput: @Composable (Modifier) -> Unit = { mod ->
+                    FlexibleFieldInput(
+                        fieldKey = "fixed_name_en",
+                        badgeLabel = "Fixed",
+                        label = if (strings.language == com.example.ui.i18n.AppLanguage.BN) {
+                            "শিক্ষার্থীর নাম (ইংরেজি - ঐচ্ছিক)"
+                        } else {
+                            "Student Name (English — Optional)"
+                        },
+                        value = student.studentNameEn,
+                        onValueChange = { onChange(student.copy(studentNameEn = it)) },
+                        detailNote = student.noteForKey("fixed_name_en"),
+                        onDetailNoteChange = { onChange(student.withNoteForKey("fixed_name_en", it)) },
+                        forceExpandDetail = expandAllDetails,
+                        placeholder = "e.g. Nusrat Jahan Mim (Optional)",
+                        modifier = mod
+                    )
+                }
+                val fatherInput: @Composable (Modifier) -> Unit = { mod ->
+                    FlexibleFieldInput(
+                        fieldKey = "fixed_father",
+                        badgeLabel = "Fixed",
+                        label = "Father's Name",
+                        value = student.fatherNameEn,
+                        onValueChange = { onChange(student.copy(fatherNameEn = it)) },
+                        detailNote = student.noteForKey("fixed_father"),
+                        onDetailNoteChange = { onChange(student.withNoteForKey("fixed_father", it)) },
+                        forceExpandDetail = expandAllDetails,
+                        placeholder = "Father's full name",
+                        modifier = mod
+                    )
+                }
+                val motherInput: @Composable (Modifier) -> Unit = { mod ->
+                    FlexibleFieldInput(
+                        fieldKey = "fixed_mother",
+                        badgeLabel = "Fixed",
+                        label = "Mother's Name",
+                        value = student.motherNameEn,
+                        onValueChange = { onChange(student.copy(motherNameEn = it)) },
+                        detailNote = student.noteForKey("fixed_mother"),
+                        onDetailNoteChange = { onChange(student.withNoteForKey("fixed_mother", it)) },
+                        forceExpandDetail = expandAllDetails,
+                        placeholder = "Mother's full name",
+                        modifier = mod
+                    )
+                }
+                val dobInput: @Composable (Modifier) -> Unit = { mod ->
+                    FlexibleFieldInput(
+                        fieldKey = "fixed_dob",
+                        badgeLabel = "Fixed",
+                        label = "Date of Birth",
+                        value = student.dateOfBirth,
+                        onValueChange = { onChange(student.copy(dateOfBirth = it)) },
+                        detailNote = student.noteForKey("fixed_dob"),
+                        onDetailNoteChange = { onChange(student.withNoteForKey("fixed_dob", it)) },
+                        forceExpandDetail = expandAllDetails,
+                        placeholder = "DD/MM/YYYY",
+                        modifier = mod
+                    )
+                }
+                val phoneRowInput: @Composable (Modifier) -> Unit = { mod ->
+                    Row(
+                        modifier = mod,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        FlexibleFieldInput(
+                            fieldKey = "fixed_phone",
+                            badgeLabel = "Fixed",
+                            label = strings.phoneNumberLabel,
+                            value = student.guardianPhone,
+                            onValueChange = { onChange(student.copy(guardianPhone = it)) },
+                            detailNote = student.noteForKey("fixed_phone"),
+                            onDetailNoteChange = { onChange(student.withNoteForKey("fixed_phone", it)) },
+                            forceExpandDetail = expandAllDetails,
+                            placeholder = "01XXXXXXXXX",
+                            keyboardType = KeyboardType.Phone,
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalButton(
+                            onClick = launchContactPicker,
+                            modifier = Modifier
+                                .padding(top = 6.dp)
+                                .height(54.dp)
+                                .testTag("editor_pick_contact_phone")
+                        ) {
+                            Icon(Icons.Rounded.Contacts, contentDescription = strings.pickFromContacts, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+
+                if (isTwoCol) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        nameBnInput(Modifier.weight(1f))
+                        nameEnInput(Modifier.weight(1f))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        fatherInput(Modifier.weight(1f))
+                        motherInput(Modifier.weight(1f))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        dobInput(Modifier.weight(1f))
+                        phoneRowInput(Modifier.weight(1f))
+                    }
+                } else {
+                    nameBnInput(Modifier.fillMaxWidth())
+                    nameEnInput(Modifier.fillMaxWidth())
+                    fatherInput(Modifier.fillMaxWidth())
+                    motherInput(Modifier.fillMaxWidth())
+                    dobInput(Modifier.fillMaxWidth())
+                    phoneRowInput(Modifier.fillMaxWidth())
+                }
             }
         }
         val isBnEditor = LocalAppLanguage.current == AppLanguage.BN
@@ -434,6 +512,150 @@ fun FixedCoreSectionFields(
             singleLine = false,
             maxLines = 4
         )
+
+        val isBnProfile = LocalAppLanguage.current == AppLanguage.BN
+        val filledGovtCount = remember(student, customFields) {
+            GovtPortalHelper.PRESET_FIELDS.count { spec ->
+                GovtPortalHelper.resolveFieldValue(student, spec, customFields).isNotBlank()
+            }
+        }
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isBnProfile) "সরকারি পোর্টাল, পারিবারিক ও অতিরিক্ত তথ্য" else "Govt Portal, Family & Guidance Fields",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (isBnProfile) {
+                                "$filledGovtCount/${GovtPortalHelper.PRESET_FIELDS.size}টি তথ্য পূরণকৃত (BRN, NID, MFS, ঠিকানা ও শিফট)"
+                            } else {
+                                "$filledGovtCount/${GovtPortalHelper.PRESET_FIELDS.size} fields filled (BRN, NID, MFS, Address & Notes)"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = { showGovtProfileCard = !showGovtProfileCard },
+                        modifier = Modifier.testTag("editor_toggle_govt_fields")
+                    ) {
+                        Icon(
+                            imageVector = if (showGovtProfileCard) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (showGovtProfileCard) "Collapse govt portal fields" else "Expand govt portal fields"
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = showGovtProfileCard) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val isGovtTwoCol = maxWidth >= 560.dp
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val groupedSpecs = remember {
+                                GovtPortalHelper.PRESET_FIELDS
+                                    .filter { it.id != "cf_govt_shift" } // Shift is in Yearly Class/Roll directly
+                                    .groupBy { it.category }
+                            }
+                            groupedSpecs.forEach { (category, specs) ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = category,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                                @Composable
+                                fun renderPortalSpec(spec: com.example.data.model.GovtPortalFieldSpec, fieldMod: Modifier) {
+                                    val label = spec.label(isBnProfile)
+                                    val value = GovtPortalHelper.resolveFieldValue(student, spec, customFields)
+                                    val dropdownOpts = GovtPortalHelper.mergedDropdownOptions(spec.id, label, customDropdownOptions)
+                                    val extensible = isAdmin && GovtPortalHelper.isExtensibleDropdownField(spec.id, label)
+                                    if (dropdownOpts != null) {
+                                        Box(modifier = fieldMod) {
+                                            GovtCustomFieldDropdown(
+                                                fieldKey = spec.id,
+                                                label = label,
+                                                value = value,
+                                                options = dropdownOpts,
+                                                canAddCustomOption = extensible,
+                                                onAddCustomOption = { newOpt ->
+                                                    onAddCustomDropdownOption(spec.id, label, newOpt)
+                                                },
+                                                onSelect = { newVal ->
+                                                    onChange(GovtPortalHelper.withPortalFieldUpdated(student, spec, newVal, customFields))
+                                                }
+                                            )
+                                        }
+                                    } else {
+                                        OutlinedTextField(
+                                            value = value,
+                                            onValueChange = { raw ->
+                                                val cleaned = if (spec.fieldType == CustomFieldTypes.NUMBER) {
+                                                    raw.filter { it.isDigit() }
+                                                } else raw
+                                                onChange(GovtPortalHelper.withPortalFieldUpdated(student, spec, cleaned, customFields))
+                                            },
+                                            label = { Text(label) },
+                                            singleLine = spec.id !in setOf("cf_govt_weaknesses", "cf_govt_improvement_notes"),
+                                            maxLines = if (spec.id in setOf("cf_govt_weaknesses", "cf_govt_improvement_notes")) 3 else 1,
+                                            modifier = fieldMod.testTag("editor_${spec.id}")
+                                        )
+                                    }
+                                }
+
+                                val multiLineIds = setOf("cf_govt_weaknesses", "cf_govt_improvement_notes")
+                                val singleSpecs = specs.filter { it.id !in multiLineIds }
+                                val wideSpecs = specs.filter { it.id in multiLineIds }
+                                if (isGovtTwoCol) {
+                                    singleSpecs.chunked(2).forEach { pair ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            pair.forEach { spec -> renderPortalSpec(spec, Modifier.weight(1f)) }
+                                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                    wideSpecs.forEach { spec -> renderPortalSpec(spec, Modifier.fillMaxWidth()) }
+                                } else {
+                                    specs.forEach { spec -> renderPortalSpec(spec, Modifier.fillMaxWidth()) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDocumentScanner) {
+        DocumentScannerDialog(
+            student = student,
+            onDismiss = { showDocumentScanner = false },
+            onApplyToStudent = { updatedStudent ->
+                showDocumentScanner = false
+                onChange(updatedStudent)
+            }
+        )
     }
 
     val capturedUri = pendingCameraUri
@@ -488,32 +710,63 @@ fun YearlySectionFields(
             required = true,
             allowDeselect = false
         )
-        FlexibleFieldInput(
-            fieldKey = "yearly_roll",
-            badgeLabel = "Yearly",
-            label = "Roll Number",
-            value = student.rollNumber,
-            onValueChange = { onChange(student.copy(rollNumber = it)) },
-            detailNote = student.noteForKey("yearly_roll"),
-            onDetailNoteChange = { onChange(student.withNoteForKey("yearly_roll", it)) },
-            forceExpandDetail = expandAllDetails,
-            placeholder = "e.g. 01",
-            keyboardType = KeyboardType.Number,
-            required = true,
-            allowClear = false
+        GovtCustomFieldDropdown(
+            fieldKey = "cf_govt_shift",
+            label = if (LocalAppLanguage.current == AppLanguage.BN) "শিফট (১ম / ২য় শিফট)" else "School Shift (2-Shift School — No Section)",
+            value = student.shiftLabel(),
+            options = GovtPortalHelper.SHIFT_OPTIONS,
+            canAddCustomOption = false,
+            onSelect = { onChange(student.withCustomValue("cf_govt_shift", it)) }
         )
-        FlexibleFieldInput(
-            fieldKey = "yearly_next_roll",
-            badgeLabel = "Yearly",
-            label = "Next Year Roll / Position (31 Dec Auto)",
-            value = student.nextYearRollNumber,
-            onValueChange = { onChange(student.copy(nextYearRollNumber = it)) },
-            detailNote = student.noteForKey("yearly_next_roll"),
-            onDetailNoteChange = { onChange(student.withNoteForKey("yearly_next_roll", it)) },
-            forceExpandDetail = expandAllDetails,
-            placeholder = "Optional new serial for ${student.academicYear + 1}",
-            keyboardType = KeyboardType.Number
-        )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isTwoCol = maxWidth >= 600.dp
+            val rollInput: @Composable (Modifier) -> Unit = { mod ->
+                FlexibleFieldInput(
+                    fieldKey = "yearly_roll",
+                    badgeLabel = "Yearly",
+                    label = "Roll Number",
+                    value = student.rollNumber,
+                    onValueChange = { onChange(student.copy(rollNumber = it)) },
+                    detailNote = student.noteForKey("yearly_roll"),
+                    onDetailNoteChange = { onChange(student.withNoteForKey("yearly_roll", it)) },
+                    forceExpandDetail = expandAllDetails,
+                    placeholder = "e.g. 01",
+                    keyboardType = KeyboardType.Number,
+                    required = true,
+                    allowClear = false,
+                    modifier = mod
+                )
+            }
+            val nextRollInput: @Composable (Modifier) -> Unit = { mod ->
+                FlexibleFieldInput(
+                    fieldKey = "yearly_next_roll",
+                    badgeLabel = "Yearly",
+                    label = "Next Year Roll / Position (31 Dec Auto)",
+                    value = student.nextYearRollNumber,
+                    onValueChange = { onChange(student.copy(nextYearRollNumber = it)) },
+                    detailNote = student.noteForKey("yearly_next_roll"),
+                    onDetailNoteChange = { onChange(student.withNoteForKey("yearly_next_roll", it)) },
+                    forceExpandDetail = expandAllDetails,
+                    placeholder = "Optional new serial for ${student.academicYear + 1}",
+                    keyboardType = KeyboardType.Number,
+                    modifier = mod
+                )
+            }
+            if (isTwoCol) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    rollInput(Modifier.weight(1f))
+                    nextRollInput(Modifier.weight(1f))
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    rollInput(Modifier.fillMaxWidth())
+                    nextRollInput(Modifier.fillMaxWidth())
+                }
+            }
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -755,6 +1008,9 @@ fun FlexibleCategorySectionFields(
     student: StudentRecord,
     customFields: List<CustomFieldDef>,
     expandAllDetails: Boolean,
+    customDropdownOptions: Map<String, List<String>> = emptyMap(),
+    isAdmin: Boolean = true,
+    onAddCustomDropdownOption: (fieldId: String, label: String, newOption: String) -> Unit = { _, _, _ -> },
     onChange: (StudentRecord) -> Unit,
     onRequestAddCustomField: () -> Unit,
     onRequestEditCustomField: (CustomFieldDef) -> Unit,
@@ -805,7 +1061,8 @@ fun FlexibleCategorySectionFields(
                 fieldsInCategory.forEach { cf ->
                     val noteKey = "cf_${cf.id}"
                     val curValue = student.customValue(cf.id)
-                    val dropdownOptions = GovtPortalHelper.dropdownOptionsForField(cf.id, cf.label)
+                    val dropdownOptions = GovtPortalHelper.mergedDropdownOptions(cf.id, cf.label, customDropdownOptions)
+                    val extensible = isAdmin && GovtPortalHelper.isExtensibleDropdownField(cf.id, cf.label)
 
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (dropdownOptions != null) {
@@ -814,6 +1071,10 @@ fun FlexibleCategorySectionFields(
                                 label = cf.label,
                                 value = curValue,
                                 options = dropdownOptions,
+                                canAddCustomOption = extensible,
+                                onAddCustomOption = { newOpt ->
+                                    onAddCustomDropdownOption(cf.id, cf.label, newOpt)
+                                },
                                 onSelect = { onChange(student.withCustomValue(cf.id, it)) }
                             )
                         } else if (cf.fieldType == CustomFieldTypes.YES_NO) {
@@ -877,6 +1138,8 @@ private fun GovtCustomFieldDropdown(
     label: String,
     value: String,
     options: List<String>,
+    canAddCustomOption: Boolean = false,
+    onAddCustomOption: (String) -> Unit = {},
     onSelect: (String) -> Unit
 ) {
     val isBangla = LocalAppLanguage.current == AppLanguage.BN
@@ -884,6 +1147,8 @@ private fun GovtCustomFieldDropdown(
     var customMode by remember(fieldKey, value) {
         mutableStateOf(value.isNotBlank() && options.none { it.equals(value.trim(), ignoreCase = true) })
     }
+    var showAddOptionDialog by remember { mutableStateOf(false) }
+    var newOptionInput by remember { mutableStateOf("") }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ExposedDropdownMenuBox(
@@ -892,7 +1157,7 @@ private fun GovtCustomFieldDropdown(
             modifier = Modifier.fillMaxWidth()
         ) {
             OutlinedTextField(
-                value = if (customMode) (if (isBangla) "অন্যান্য (লিখুন)" else "Custom") else value,
+                value = value,
                 onValueChange = {},
                 readOnly = true,
                 singleLine = true,
@@ -919,8 +1184,24 @@ private fun GovtCustomFieldDropdown(
                     )
                 }
                 HorizontalDivider()
+                if (canAddCustomOption) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (isBangla) "+ নতুন যোগ করুন (+ Add Custom)" else "+ Add Custom Option",
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        onClick = {
+                            expanded = false
+                            newOptionInput = ""
+                            showAddOptionDialog = true
+                        }
+                    )
+                }
                 DropdownMenuItem(
-                    text = { Text(if (isBangla) "অন্যান্য লিখুন..." else "Enter custom value...") },
+                    text = { Text(if (isBangla) "অন্যান্য লিখুন..." else "Enter one-time custom value...") },
                     onClick = {
                         customMode = true
                         expanded = false
@@ -937,5 +1218,62 @@ private fun GovtCustomFieldDropdown(
                 modifier = Modifier.fillMaxWidth()
             )
         }
+    }
+
+    if (showAddOptionDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddOptionDialog = false },
+            title = {
+                Text(
+                    text = if (isBangla) "নতুন ড্রপডাউন অপশন যোগ করুন" else "Add Permanent Dropdown Option",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (isBangla) {
+                            "'$label'-এর তালিকায় স্থায়ীভাবে নতুন অপশন যোগ হবে এবং সব শিক্ষার্থীর জন্য দেখাবে।"
+                        } else {
+                            "Saves a new option permanently to '$label' for all students across the school."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = newOptionInput,
+                        onValueChange = { newOptionInput = it },
+                        label = { Text(if (isBangla) "নতুন অপশনের নাম" else "Option Label") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("add_custom_dropdown_option_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = newOptionInput.trim()
+                        if (trimmed.isNotBlank()) {
+                            onAddCustomOption(trimmed)
+                            onSelect(trimmed)
+                            customMode = false
+                            showAddOptionDialog = false
+                        }
+                    },
+                    enabled = newOptionInput.isNotBlank(),
+                    modifier = Modifier.testTag("confirm_add_custom_dropdown_option")
+                ) {
+                    Text(if (isBangla) "যোগ ও নির্বাচন করুন" else "Add & Select")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddOptionDialog = false }) {
+                    Text(if (isBangla) "বাতিল" else "Cancel")
+                }
+            }
+        )
     }
 }

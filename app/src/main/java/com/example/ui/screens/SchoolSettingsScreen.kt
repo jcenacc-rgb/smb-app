@@ -525,7 +525,7 @@ fun SchoolSettingsScreen(
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(
-                                text = "v${BuildConfig.VERSION_NAME}",
+                                text = "v${BuildConfig.VERSION_NAME} • Build ${BuildConfig.BUILD_TIMESTAMP}",
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.labelSmall,

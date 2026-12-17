@@ -158,6 +158,7 @@ import com.example.data.model.ExamDefaults
 import com.example.data.model.GovtPortalHelper
 import com.example.data.model.LessonPlanRecord
 import com.example.data.model.MessagingPlatforms
+import com.example.data.model.NoticeBoardFilterHelper
 import com.example.data.model.PinAccountRoles
 import com.example.data.model.SchoolDefaults
 import com.example.data.model.SchoolTeacherMember
@@ -171,6 +172,7 @@ import com.example.export.ExcelBackupManager
 import com.example.export.ExportTargetFormat
 import com.example.export.RawWorkbookPreview
 import com.example.export.ReportExporter
+import com.example.export.RestoreModuleScope
 import com.example.export.ShareAppDialog
 import com.example.messaging.ParentMessagingHelper
 import com.example.ui.components.EditMyTeacherProfileDialog
@@ -507,6 +509,22 @@ fun SharedSchoolApp(
     val unreadNotificationsCount by viewModel.unreadNotificationsCountState.collectAsStateWithLifecycle()
     val readNotificationIds by viewModel.readNotificationIdsState.collectAsStateWithLifecycle()
     val latestNotificationBanner by viewModel.latestIncomingNotificationBanner.collectAsStateWithLifecycle()
+    val customDropdownOptions by viewModel.customDropdownOptionsState.collectAsStateWithLifecycle()
+    val customGovtPortals by viewModel.customGovtPortalsState.collectAsStateWithLifecycle()
+
+    val activeUnreadNoticeIds = remember(parentNoticesState, readNoticeIds) {
+        val notices = (parentNoticesState as? UiState.Success)?.data.orEmpty()
+        val nowMs = System.currentTimeMillis()
+        NoticeBoardFilterHelper.filterForTeacherOrAdmin(notices, nowMs)
+            .filter { n ->
+                n.id.isNotBlank() &&
+                    n.id !in readNoticeIds &&
+                    "notice_${n.id}" !in readNoticeIds
+            }
+            .map { it.id }
+    }
+    var acknowledgedMenuNoticeIds by remember(schoolId) { mutableStateOf(emptySet<String>()) }
+    var acknowledgedMenuApprovalsCount by remember(schoolId) { mutableIntStateOf(0) }
 
     var activeTab by rememberSaveable { mutableStateOf(MainTab.DASHBOARD) }
     var activeSchoolSubTab by rememberSaveable { mutableStateOf(SchoolSubTab.APPROVALS) }
@@ -942,6 +960,41 @@ fun SharedSchoolApp(
         }
     }
 
+    val restoreMultiDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            try {
+                if (uris.size == 1) {
+                    val parsedRaw = ExcelBackupManager.parseRawWorkbookFromUri(
+                        context = context,
+                        uri = uris.first(),
+                        defaultAcademicYear = selectedYear,
+                        existingSubjects = subjects,
+                        existingCustomFields = customFields
+                    )
+                    if (parsedRaw.isNativeMySchoolBackup && parsedRaw.nativeBackupResult != null) {
+                        pendingRestorePreview = parsedRaw.nativeBackupResult
+                    } else {
+                        pendingRawWorkbookPreview = parsedRaw
+                    }
+                } else {
+                    pendingRestorePreview = ExcelBackupManager.parseModularBackupFromUris(
+                        context = context,
+                        uris = uris,
+                        defaultAcademicYear = selectedYear,
+                        existingSubjects = subjects,
+                        existingCustomFields = customFields
+                    )
+                }
+            } catch (e: Exception) {
+                scope.launch {
+                    snackbarHostState.showSnackbar(e.localizedMessage ?: "Could not read selected backup file(s).")
+                }
+            }
+        }
+    }
+
     val launchExcelBackupToDeviceOrDrive: () -> Unit = {
         pendingSaveBytes = ExcelBackupManager.buildWorkbookXlsxBytes(
             students = allStudents,
@@ -960,6 +1013,62 @@ fun SharedSchoolApp(
         pendingSaveIsFullBackup = true
         pendingSaveLabel = "Complete Excel Backup (.xlsx)"
         xlsxSaveLauncher.launch("my_school_${schoolId}_${selectedYear}_full_backup.xlsx")
+    }
+
+    val launchModule1ProfilesBackup: () -> Unit = {
+        val pool = allYearsStudents.ifEmpty { allStudents }
+        val stamp = com.example.data.model.HolidayCalendarEvaluator.todayDhakaIso().replace("-", "")
+        pendingSaveBytes = ExcelBackupManager.buildModule1ProfilesXlsxBytes(
+            students = pool,
+            customFields = customFields
+        )
+        pendingSaveIsFullBackup = true
+        pendingSaveLabel = "Module 1: Profiles Backup (.xlsx)"
+        xlsxSaveLauncher.launch("1_Profiles_Backup_${stamp}.xlsx")
+    }
+
+    val launchModule2PhotosBackup: () -> Unit = {
+        val pool = allYearsStudents.ifEmpty { allStudents }
+        val stamp = com.example.data.model.HolidayCalendarEvaluator.todayDhakaIso().replace("-", "")
+        pendingSaveBytes = ExcelBackupManager.buildModule2PhotoLinksXlsxBytes(students = pool)
+        pendingSaveIsFullBackup = true
+        pendingSaveLabel = "Module 2: Photo Links Backup (.xlsx)"
+        xlsxSaveLauncher.launch("2_Photos_Backup_${stamp}.xlsx")
+    }
+
+    val launchModule3ExamsBackup: () -> Unit = {
+        val pool = allYearsStudents.ifEmpty { allStudents }
+        val stamp = com.example.data.model.HolidayCalendarEvaluator.todayDhakaIso().replace("-", "")
+        pendingSaveBytes = ExcelBackupManager.buildModule3ExamsXlsxBytes(
+            students = pool,
+            examConfigs = examConfigs
+        )
+        pendingSaveIsFullBackup = true
+        pendingSaveLabel = "Module 3: Term Exams Backup (.xlsx)"
+        xlsxSaveLauncher.launch("3_Exams_Backup_${stamp}.xlsx")
+    }
+
+    val launchModule4OfficeBackup: () -> Unit = {
+        val pool = allYearsStudents.ifEmpty { allStudents }
+        val stamp = com.example.data.model.HolidayCalendarEvaluator.todayDhakaIso().replace("-", "")
+        pendingSaveBytes = ExcelBackupManager.buildModule4OfficeAttendanceXlsxBytes(
+            students = pool,
+            attendanceLogs = attendanceLogs,
+            pinAccounts = (pinAccountsState as? UiState.Success)?.data.orEmpty(),
+            routines = routinesState,
+            lessonPlans = lessonPlansState,
+            holidays = holidaysState,
+            teacherLeaves = teacherLeavesState,
+            parentNotices = (parentNoticesState as? UiState.Success)?.data.orEmpty(),
+            schoolLifePhotos = schoolLifePhotosState,
+            customPortals = customGovtPortals,
+            teachers = workspace?.teachers.orEmpty(),
+            subjects = subjects,
+            customFields = customFields
+        )
+        pendingSaveIsFullBackup = true
+        pendingSaveLabel = "Module 4: Office & Attendance Backup (.xlsx)"
+        xlsxSaveLauncher.launch("4_Office_Attendance_Backup_${stamp}.xlsx")
     }
 
     val launchJsonBackupToDevice: () -> Unit = {
@@ -1009,18 +1118,22 @@ fun SharedSchoolApp(
         )
     }
 
+    val restoreMimeTypes = arrayOf(
+        ExcelBackupManager.MIME_XLSX,
+        ExcelBackupManager.MIME_JSON,
+        "text/csv",
+        "text/comma-separated-values",
+        "application/vnd.ms-excel",
+        "text/plain",
+        "*/*"
+    )
+
     val launchRestorePicker: () -> Unit = {
-        restoreDocumentLauncher.launch(
-            arrayOf(
-                ExcelBackupManager.MIME_XLSX,
-                ExcelBackupManager.MIME_JSON,
-                "text/csv",
-                "text/comma-separated-values",
-                "application/vnd.ms-excel",
-                "text/plain",
-                "*/*"
-            )
-        )
+        restoreDocumentLauncher.launch(restoreMimeTypes)
+    }
+
+    val launchMultiRestorePicker: () -> Unit = {
+        restoreMultiDocumentLauncher.launch(restoreMimeTypes)
     }
 
     suspend fun resolveExportBytes(request: ExportRequest, format: ExportTargetFormat): ByteArray =
@@ -1221,6 +1334,10 @@ fun SharedSchoolApp(
             attendanceLogs = attendanceLogs,
             examConfigs = examConfigs,
             isAdmin = isAdmin,
+            customDropdownOptions = customDropdownOptions,
+            customGovtPortals = customGovtPortals,
+            onUpsertCustomPortal = viewModel::upsertCustomGovtPortal,
+            onDeleteCustomPortal = viewModel::deleteCustomGovtPortal,
             onUpdateStipendThreshold = viewModel::updateStipendAttendanceThreshold,
             onBatchSaveStudents = { updates, summary, onDone ->
                 viewModel.saveBatchUpdates(updates, customSummary = summary, onSuccess = onDone)
@@ -1350,6 +1467,9 @@ fun SharedSchoolApp(
             onDeleteStudentPhoto = { targetStudent, onDone ->
                 viewModel.deleteStudentPhotoEverywhere(context, targetStudent, onDone)
             },
+            customDropdownOptions = customDropdownOptions,
+            isAdmin = isAdmin,
+            onAddCustomDropdownOption = viewModel::addCustomDropdownOption,
             onBack = { editingStudent = null }
         )
     } else if (activeMarksheetStudent != null) {
@@ -1578,18 +1698,31 @@ fun SharedSchoolApp(
                                 )
                             }
                             Box {
+                                val pendingApprovalsForMenu = if (isAdmin) summary.totalPendingApprovalsCount() else 0
+                                LaunchedEffect(pendingApprovalsForMenu) {
+                                    if (pendingApprovalsForMenu == 0) {
+                                        acknowledgedMenuApprovalsCount = 0
+                                    }
+                                }
+                                val unackedNoticeMenuCount = activeUnreadNoticeIds.count { it !in acknowledgedMenuNoticeIds }
+                                val unackedApprovalMenuCount = if (pendingApprovalsForMenu > acknowledgedMenuApprovalsCount) {
+                                    pendingApprovalsForMenu
+                                } else 0
+                                val menuBadgeCount = unackedNoticeMenuCount + unackedApprovalMenuCount
+
                                 IconButton(
-                                    onClick = { showTopMenu = true },
+                                    onClick = {
+                                        acknowledgedMenuNoticeIds = acknowledgedMenuNoticeIds + activeUnreadNoticeIds
+                                        acknowledgedMenuApprovalsCount = pendingApprovalsForMenu
+                                        showTopMenu = true
+                                    },
                                     modifier = Modifier.testTag("topbar_more_menu_button")
                                 ) {
-                                    val menuBadgeCount = if (isAdmin) summary.totalPendingApprovalsCount() else 0
                                     BadgedBox(
                                         badge = {
-                                            if (menuBadgeCount > 0 || hasRemoteUpdate) {
+                                            if (menuBadgeCount > 0) {
                                                 Badge {
-                                                    Text(
-                                                        if (menuBadgeCount > 0) "$menuBadgeCount" else "!"
-                                                    )
+                                                    Text("$menuBadgeCount")
                                                 }
                                             }
                                         }
@@ -1604,6 +1737,24 @@ fun SharedSchoolApp(
                                     expanded = showTopMenu,
                                     onDismissRequest = { showTopMenu = false }
                                 ) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                            .testTag("menu_version_build_stamp")
+                                    ) {
+                                        Text(
+                                            text = "v${BuildConfig.VERSION_NAME} • Build ${BuildConfig.BUILD_TIMESTAMP}",
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                    HorizontalDivider()
                                     DropdownMenuItem(
                                         text = { Text(strings.menuChatMessages) },
                                         leadingIcon = { Icon(Icons.Rounded.Forum, contentDescription = null) },
@@ -2790,9 +2941,14 @@ fun SharedSchoolApp(
                                     )
                                 },
                                 onBackupExcelToDeviceOrDrive = launchExcelBackupToDeviceOrDrive,
+                                onBackupModule1Profiles = launchModule1ProfilesBackup,
+                                onBackupModule2Photos = launchModule2PhotosBackup,
+                                onBackupModule3Exams = launchModule3ExamsBackup,
+                                onBackupModule4Office = launchModule4OfficeBackup,
                                 onBackupJsonToDevice = launchJsonBackupToDevice,
                                 onBackupExcelToCloudShare = launchExcelBackupToCloudShare,
                                 onRestoreFromDeviceOrDrive = launchRestorePicker,
+                                onRestoreMultipleFromDevice = launchMultiRestorePicker,
                                 onOpenPromotionManager = { showPromotionManager = true },
                                 onPromoteToNextYear = viewModel::promoteEligibleStudentsToNextYear,
                                 driveConnectedEmail = driveConnectedEmail,
@@ -2922,6 +3078,7 @@ fun SharedSchoolApp(
                                 holidays = holidaysState,
                                 onSaveHolidayEntries = viewModel::saveHolidayEntries,
                                 onImportHolidaysText = viewModel::importDpeHolidaysTextOrCsv,
+                                onImportHolidayFile = { uri, done -> viewModel.importDpeHolidaysFromUri(context, uri, done) },
                                 onDeleteHolidayEntry = viewModel::deleteHolidayEntry,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -3027,18 +3184,26 @@ fun SharedSchoolApp(
                     if (restoreCandidate.schoolLifePhotosToUpsert.isNotEmpty()) {
                         add("${restoreCandidate.schoolLifePhotosToUpsert.size} gallery photo(s)")
                     }
+                    if (restoreCandidate.customPortalsToUpsert.isNotEmpty()) {
+                        add("${restoreCandidate.customPortalsToUpsert.size} govt portal link(s)")
+                    }
                     if (restoreCandidate.pinAccountsPreviewCount > 0) {
                         add("${restoreCandidate.pinAccountsPreviewCount} safe PIN roster entry(ies)")
                     }
                 }
+                val isBnDialog = currentLanguage == AppLanguage.BN
+                val scopeBadges = restoreCandidate.restoreScopes
+                    .ifEmpty { setOf(RestoreModuleScope.FULL) }
+                    .joinToString(" • ") { if (isBnDialog) it.labelBn else it.labelEn }
                 val extraLine = if (extraParts.isNotEmpty()) {
                     ", plus ${extraParts.joinToString(", ")}"
                 } else ""
                 Text(
-                    "Found ${restoreCandidate.students.size} student(s), " +
+                    "Detected Modules: $scopeBadges\n\n" +
+                        "Found ${restoreCandidate.students.size} student(s), " +
                         "${restoreCandidate.subjectsToUpsert.size} new/updated subject(s), and " +
-                        "${restoreCandidate.customFieldsToUpsert.size} new category field(s)$extraLine in the selected ${restoreCandidate.formatLabel} file.\n\n" +
-                        "Existing matching students (same year, class, roll, and name) will be updated; new students will be added."
+                        "${restoreCandidate.customFieldsToUpsert.size} new category field(s)$extraLine (${restoreCandidate.formatLabel}).\n\n" +
+                        "Students match strictly by Student ID (uniqueStudentId) first and only merge fields owned by the detected module(s)—other data stays 100% untouched."
                 )
             },
             confirmButton = {

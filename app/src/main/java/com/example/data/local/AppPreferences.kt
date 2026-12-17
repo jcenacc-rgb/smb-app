@@ -531,4 +531,36 @@ object AppPreferences {
         if (schoolId.isBlank()) return
         prefs(context).edit().remove(draftPrefsKey("last_undo_snapshot", schoolId)).apply()
     }
+
+    fun saveCustomDropdownOptions(
+        context: Context,
+        schoolId: String,
+        optionsByField: Map<String, List<String>>
+    ) {
+        if (schoolId.isBlank()) return
+        val json = com.example.data.model.PortalWorkspaceCodec.encodeDropdownOptions(optionsByField)
+        prefs(context).edit().putString(draftPrefsKey("custom_dropdown_opts", schoolId), json).apply()
+    }
+
+    fun loadCustomDropdownOptions(context: Context, schoolId: String): Map<String, List<String>> {
+        if (schoolId.isBlank()) return emptyMap()
+        val raw = prefs(context).getString(draftPrefsKey("custom_dropdown_opts", schoolId), "").orEmpty()
+        return com.example.data.model.PortalWorkspaceCodec.decodeDropdownOptions(raw)
+    }
+
+    fun saveCustomGovtPortals(
+        context: Context,
+        schoolId: String,
+        portals: List<com.example.data.model.CustomGovtPortal>
+    ) {
+        if (schoolId.isBlank()) return
+        val json = com.example.data.model.PortalWorkspaceCodec.encodeCustomPortals(portals)
+        prefs(context).edit().putString(draftPrefsKey("custom_govt_portals", schoolId), json).apply()
+    }
+
+    fun loadCustomGovtPortals(context: Context, schoolId: String): List<com.example.data.model.CustomGovtPortal> {
+        if (schoolId.isBlank()) return emptyList()
+        val raw = prefs(context).getString(draftPrefsKey("custom_govt_portals", schoolId), "").orEmpty()
+        return com.example.data.model.PortalWorkspaceCodec.decodeCustomPortals(raw)
+    }
 }
