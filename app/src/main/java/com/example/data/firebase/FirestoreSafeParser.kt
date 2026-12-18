@@ -329,6 +329,11 @@ object FirestoreSafeParser {
                     createdAtMs = anyToLong(m["createdAtMs"], 0L)
                 )
             }.orEmpty(),
+            teacherDataInputEnabled = anyToBool(d["teacherDataInputEnabled"], false),
+            examMarksBatchEntryEnabled = anyToBool(d["examMarksBatchEntryEnabled"], true),
+            govtPortalsEditEnabled = anyToBool(d["govtPortalsEditEnabled"], true),
+            offlineDocScannerEnabled = anyToBool(d["offlineDocScannerEnabled"], true),
+            classPromotionBulkToolsEnabled = anyToBool(d["classPromotionBulkToolsEnabled"], true),
             createdAt = doc.safeTimestamp("createdAt"),
             updatedAt = doc.safeTimestamp("updatedAt")
         )

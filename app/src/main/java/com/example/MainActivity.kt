@@ -461,8 +461,15 @@ fun SharedSchoolApp(
     val selectedYear by viewModel.selectedYear.collectAsStateWithLifecycle()
     val workspaceState by viewModel.schoolWorkspaceState.collectAsStateWithLifecycle()
     val isAdminRaw by viewModel.isAdminState.collectAsStateWithLifecycle()
+    val canInputDataRaw by viewModel.canInputDataState.collectAsStateWithLifecycle()
+    val moduleControls by viewModel.moduleControlSettingsState.collectAsStateWithLifecycle()
     val isClientOutdated by viewModel.isClientOutdatedState.collectAsStateWithLifecycle()
     val isAdmin = isAdminRaw && !isClientOutdated
+    val canEditProfiles = !isClientOutdated && (isAdmin || canInputDataRaw)
+    val canEditExamMarks = canEditProfiles && moduleControls.examMarksBatchEntryEnabled
+    val canEditGovtPortals = canEditProfiles && moduleControls.govtPortalsEditEnabled
+    val canUseOfflineScanner = canEditProfiles && moduleControls.offlineDocScannerEnabled
+    val canUsePromotionTools = isAdmin && moduleControls.classPromotionBulkToolsEnabled
     val studentsState by viewModel.studentsState.collectAsStateWithLifecycle()
     val subjectsState by viewModel.subjectsState.collectAsStateWithLifecycle()
     val customFieldsState by viewModel.customFieldsState.collectAsStateWithLifecycle()
@@ -1281,6 +1288,7 @@ fun SharedSchoolApp(
             selectedYear = selectedYear,
             initialSelectedClass = selectedClassFilter,
             isAdmin = isAdmin,
+            canEditPromotion = moduleControls.classPromotionBulkToolsEnabled,
             isSaving = isSaving,
             onSaveBatch = { updates, summaryTxt, detailsTxt, onSuccess ->
                 viewModel.saveBatchUpdates(updates, summaryTxt, detailsTxt, onSuccess)
@@ -1334,6 +1342,7 @@ fun SharedSchoolApp(
             attendanceLogs = attendanceLogs,
             examConfigs = examConfigs,
             isAdmin = isAdmin,
+            canEditPortals = canEditGovtPortals,
             customDropdownOptions = customDropdownOptions,
             customGovtPortals = customGovtPortals,
             onUpsertCustomPortal = viewModel::upsertCustomGovtPortal,
@@ -1413,7 +1422,7 @@ fun SharedSchoolApp(
                         }
                     }
                 ) {
-                    if (viewingProfileStudent != null && isAdmin) {
+                    if (viewingProfileStudent != null && canEditProfiles) {
                         viewingProfileStudent = updated
                     }
                     editingStudent = null
@@ -1469,6 +1478,8 @@ fun SharedSchoolApp(
             },
             customDropdownOptions = customDropdownOptions,
             isAdmin = isAdmin,
+            canEditProfile = canEditProfiles,
+            offlineScannerEnabled = canUseOfflineScanner,
             onAddCustomDropdownOption = viewModel::addCustomDropdownOption,
             onBack = { editingStudent = null }
         )
@@ -1481,6 +1492,7 @@ fun SharedSchoolApp(
             schoolSubjects = subjects,
             teacherProfile = teacherProfileView,
             isAdmin = isAdmin,
+            canEditMarks = canEditExamMarks,
             isSaving = isSaving,
             initialEditMode = marksheetInitialEditMode,
             isMarksArchiveLocked = isMarksArchiveLocked,
@@ -1495,7 +1507,7 @@ fun SharedSchoolApp(
             },
             onSaveStudentMarks = { updated, onDone ->
                 viewModel.saveStudent(updated) {
-                    if (isAdmin) {
+                    if (canEditExamMarks) {
                         marksheetStudent = updated
                         marksheetStudentId = updated.id
                         if (viewingProfileStudent != null || viewingProfileStudentId != null) {
@@ -1526,6 +1538,7 @@ fun SharedSchoolApp(
             examConfigs = examConfigs,
             teacherProfile = teacherProfileView,
             isAdmin = isAdmin,
+            canEditProfile = canEditProfiles,
             isSaving = isSaving,
             isSyncingPhoto = isSyncingDrivePhoto,
             lifelongHistory = remember(activeProfile, allYearsStudents) {
@@ -1540,7 +1553,7 @@ fun SharedSchoolApp(
             onEditStudent = { editingStudent = activeProfile },
             onUpdateStudentRecord = { updated, onDone ->
                 viewModel.saveStudent(updated) {
-                    if (isAdmin) {
+                    if (canEditProfiles) {
                         viewingProfileStudent = updated
                         viewingProfileStudentId = updated.id
                     }
@@ -1882,14 +1895,18 @@ fun SharedSchoolApp(
                                                 showFieldManager = true
                                             }
                                         )
-                                        DropdownMenuItem(
-                                            text = { Text(strings.menuPromotionRolls) },
-                                            leadingIcon = { Icon(Icons.Rounded.SwapVert, contentDescription = null) },
-                                            onClick = {
-                                                showTopMenu = false
-                                                showPromotionManager = true
-                                            }
-                                        )
+                                        if (canUsePromotionTools) {
+                                            DropdownMenuItem(
+                                                text = { Text(strings.menuPromotionRolls) },
+                                                leadingIcon = { Icon(Icons.Rounded.SwapVert, contentDescription = null) },
+                                                onClick = {
+                                                    showTopMenu = false
+                                                    showPromotionManager = true
+                                                }
+                                            )
+                                        }
+                                    }
+                                    if (isAdmin || canEditProfiles) {
                                         DropdownMenuItem(
                                             text = { Text(strings.menuGovtPortal) },
                                             leadingIcon = { Icon(Icons.Rounded.Public, contentDescription = null) },
@@ -1898,6 +1915,8 @@ fun SharedSchoolApp(
                                                 showGovtPortalHelper = true
                                             }
                                         )
+                                    }
+                                    if (isAdmin) {
                                         DropdownMenuItem(
                                             text = { Text(strings.menuBackupExcel) },
                                             leadingIcon = { Icon(Icons.Rounded.Backup, contentDescription = null) },
@@ -2052,7 +2071,7 @@ fun SharedSchoolApp(
                     }
                 },
                 floatingActionButton = {
-                    if (isAdmin && !isImeVisible && (activeTab == MainTab.REGISTER || activeTab == MainTab.DASHBOARD)) {
+                    if (canEditProfiles && !isImeVisible && (activeTab == MainTab.REGISTER || activeTab == MainTab.DASHBOARD)) {
                         ExtendedFloatingActionButton(
                             onClick = openNewStudent,
                             icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
@@ -2511,6 +2530,10 @@ fun SharedSchoolApp(
                             schoolId = schoolId,
                             teacherName = teacherName,
                             isAdmin = isAdmin,
+                            canAddStudent = canEditProfiles,
+                            canOpenExamMarks = true,
+                            canOpenGovtPortal = isAdmin || canEditProfiles,
+                            canOpenPromotion = canUsePromotionTools,
                             summary = summary,
                             schoolWorkspace = workspace,
                             selectedYear = selectedYear,
@@ -2662,6 +2685,10 @@ fun SharedSchoolApp(
                             quickFilter = quickFilter,
                             fieldFilter = fieldFilter,
                             isAdmin = isAdmin,
+                            canEditProfiles = canEditProfiles,
+                            canEditMarks = canEditExamMarks,
+                            isExamMarksModuleEnabled = moduleControls.examMarksBatchEntryEnabled,
+                            canOpenPromotion = canUsePromotionTools,
                             isSaving = isSaving,
                             isMarksArchiveLocked = isMarksArchiveLocked,
                             archiveLockMessage = archiveLockMessage,
@@ -2703,6 +2730,7 @@ fun SharedSchoolApp(
                             attendanceLogsState = attendanceLogsState,
                             selectedYear = selectedYear,
                             isAdmin = isAdmin,
+                            canMarkAttendance = canEditProfiles,
                             isSaving = isSaving,
                             initialSelectedClass = selectedClassFilter,
                             initialDraftJson = remember(schoolId) {
@@ -2879,6 +2907,7 @@ fun SharedSchoolApp(
                                 teacherName = teacherName,
                                 workspace = workspace,
                                 isAdmin = isAdmin,
+                                onUpdateModuleControls = viewModel::updateModuleInputControls,
                                 selectedYear = selectedYear,
                                 studentCount = allStudents.size,
                                 subjects = subjects,

@@ -189,6 +189,7 @@ fun StudentProfileScreen(
     examConfigs: List<ExamTermConfig> = ExamDefaults.defaultThreeExams(),
     teacherProfile: TeacherProfile? = null,
     isAdmin: Boolean = true,
+    canEditProfile: Boolean = isAdmin,
     isSaving: Boolean = false,
     isSyncingPhoto: Boolean = false,
     lifelongHistory: List<StudentRecord> = emptyList(),
@@ -518,7 +519,7 @@ fun StudentProfileScreen(
                     ) {
                         Icon(Icons.Rounded.Share, contentDescription = "Export or share student profile")
                     }
-                    if (isAdmin) {
+                    if (canEditProfile) {
                         IconButton(
                             onClick = onEditStudent,
                             modifier = Modifier.testTag("profile_edit_button")
@@ -638,7 +639,7 @@ fun StudentProfileScreen(
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                             )
                                         }
-                                        if (student.uniqueStudentId.isBlank() && isAdmin) {
+                                        if (student.uniqueStudentId.isBlank() && canEditProfile) {
                                             Surface(
                                                 color = MaterialTheme.colorScheme.primary,
                                                 shape = RoundedCornerShape(8.dp),
@@ -816,7 +817,7 @@ fun StudentProfileScreen(
                                                 color = MaterialTheme.colorScheme.primary,
                                                 shape = RoundedCornerShape(14.dp)
                                             )
-                                            .clickable(enabled = isAdmin) { showPhotoSourceDialog = true }
+                                            .clickable(enabled = canEditProfile) { showPhotoSourceDialog = true }
                                             .testTag("profile_photo_box"),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -840,7 +841,7 @@ fun StudentProfileScreen(
                                                     tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
                                                 )
                                                 Text(
-                                                    text = if (isAdmin) {
+                                                    text = if (canEditProfile) {
                                                         if (isBangla) "ছবি যোগ\nকরুন" else "Tap to\nAdd Photo"
                                                     } else {
                                                         if (isBangla) "ছবি নেই" else "No Photo"
@@ -883,7 +884,7 @@ fun StudentProfileScreen(
                                             }
                                         }
 
-                                        if (isAdmin) {
+                                        if (canEditProfile) {
                                             Surface(
                                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
                                                 shape = RoundedCornerShape(topStart = 10.dp),
@@ -1054,7 +1055,7 @@ fun StudentProfileScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                if (isAdmin) {
+                                if (canEditProfile) {
                                     OutlinedButton(
                                         onClick = onEditStudent,
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -1199,7 +1200,7 @@ fun StudentProfileScreen(
                                                     preferredPlatform = student.resolvedMessagingPlatform()
                                                 )
                                             },
-                                            onApplyToOverviewComment = if (isAdmin) {
+                                            onApplyToOverviewComment = if (canEditProfile) {
                                                 { txt -> overviewDraft = txt }
                                             } else null
                                         )
@@ -1263,8 +1264,8 @@ fun StudentProfileScreen(
                                             )
                                             OutlinedTextField(
                                                 value = overviewDraft,
-                                                onValueChange = { if (isAdmin) overviewDraft = it },
-                                                readOnly = !isAdmin,
+                                                onValueChange = { if (canEditProfile) overviewDraft = it },
+                                                readOnly = !canEditProfile,
                                                 placeholder = { Text(strings.profileOverviewCommentHint) },
                                                 minLines = 2,
                                                 maxLines = 5,
@@ -1274,7 +1275,7 @@ fun StudentProfileScreen(
                                                     .bringIntoViewOnFocus()
                                                     .testTag("profile_overview_comment_input")
                                             )
-                                            if (isAdmin) {
+                                            if (canEditProfile) {
                                                 val isDirtyComment = overviewDraft.trim() != student.overviewComment().trim()
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
@@ -1517,7 +1518,7 @@ fun StudentProfileScreen(
                                     student = student,
                                     isBangla = isBangla,
                                     isSaving = isSaving,
-                                    isAdmin = isAdmin,
+                                    isAdmin = canEditProfile,
                                     onSaveTalents = { updatedStudent ->
                                         onUpdateStudentRecord(updatedStudent) {
                                             Toast.makeText(
@@ -1561,9 +1562,9 @@ fun StudentProfileScreen(
                                     student = student,
                                     isBangla = isBangla,
                                     isSaving = isSaving,
-                                    isAdmin = isAdmin,
+                                    isAdmin = canEditProfile,
                                     onSaveStudent = onUpdateStudentRecord,
-                                    onCopyToOverviewComment = if (isAdmin) {
+                                    onCopyToOverviewComment = if (canEditProfile) {
                                         { txt ->
                                             overviewDraft = txt
                                             activePage = ProfilePage.SCOUT
@@ -1579,7 +1580,7 @@ fun StudentProfileScreen(
                             StudentAttendancePercentagePanel(
                                 student = student,
                                 attendanceLogs = attendanceLogs,
-                                isAdmin = isAdmin,
+                                isAdmin = canEditProfile,
                                 isSaving = isSaving,
                                 onUpdateStudentDays = onUpdateStudentRecord
                             )

@@ -52,6 +52,7 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.util.DocumentOcrParser
 import com.example.util.ExtractedDocumentFields
+import com.example.util.NameMergeAction
 import com.example.util.ScanDocumentType
 import com.example.util.rememberCameraOrGalleryPhotoPicker
 import kotlinx.coroutines.launch
@@ -67,27 +68,49 @@ fun DocumentScannerDialog(
     val scope = rememberCoroutineScope()
     val isBangla = LocalAppLanguage.current == AppLanguage.BN
 
-    var selectedDocType by remember { mutableStateOf(ScanDocumentType.BIRTH_REG) }
+    var selectedDocTypeKey by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(ScanDocumentType.BIRTH_REG.key)
+    }
+    val selectedDocType = ScanDocumentType.entries.firstOrNull { it.key == selectedDocTypeKey }
+        ?: ScanDocumentType.BIRTH_REG
     var isScanning by remember { mutableStateOf(false) }
     var scanError by remember { mutableStateOf<String?>(null) }
     var previewResult by remember { mutableStateOf<ExtractedDocumentFields?>(null) }
 
-    // Editable Admin verification preview fields
+    // Editable verification preview fields
     var brnText by remember { mutableStateOf("") }
     var nidText by remember { mutableStateOf("") }
     var dobText by remember { mutableStateOf("") }
     var mobileText by remember { mutableStateOf("") }
+    var genderText by remember { mutableStateOf("") }
+
+    var nameBnText by remember { mutableStateOf("") }
     var nameEnText by remember { mutableStateOf("") }
-    var fatherNameText by remember { mutableStateOf("") }
-    var motherNameText by remember { mutableStateOf("") }
+    var fatherNameBnText by remember { mutableStateOf("") }
+    var fatherNameEnText by remember { mutableStateOf("") }
+    var motherNameBnText by remember { mutableStateOf("") }
+    var motherNameEnText by remember { mutableStateOf("") }
 
     var applyBrn by remember { mutableStateOf(false) }
     var applyNid by remember { mutableStateOf(false) }
     var applyDob by remember { mutableStateOf(false) }
     var applyMobile by remember { mutableStateOf(false) }
+    var applyGender by remember { mutableStateOf(false) }
+    var applyNameBn by remember { mutableStateOf(false) }
     var applyNameEn by remember { mutableStateOf(false) }
-    var applyFatherName by remember { mutableStateOf(false) }
-    var applyMotherName by remember { mutableStateOf(false) }
+    var applyFatherNameBn by remember { mutableStateOf(false) }
+    var applyFatherNameEn by remember { mutableStateOf(false) }
+    var applyMotherNameBn by remember { mutableStateOf(false) }
+    var applyMotherNameEn by remember { mutableStateOf(false) }
+
+    var nameBnMergeAction by remember { mutableStateOf(NameMergeAction.UNCHANGED) }
+    var nameEnMergeAction by remember { mutableStateOf(NameMergeAction.UNCHANGED) }
+    var fatherBnMergeAction by remember { mutableStateOf(NameMergeAction.UNCHANGED) }
+    var fatherEnMergeAction by remember { mutableStateOf(NameMergeAction.UNCHANGED) }
+    var motherBnMergeAction by remember { mutableStateOf(NameMergeAction.UNCHANGED) }
+    var motherEnMergeAction by remember { mutableStateOf(NameMergeAction.UNCHANGED) }
+    var genderMergeAction by remember { mutableStateOf(NameMergeAction.UNCHANGED) }
+
     var showRawOcr by remember { mutableStateOf(false) }
 
     val startOcrScan: (android.net.Uri) -> Unit = { uri ->
@@ -102,19 +125,77 @@ fun DocumentScannerDialog(
                 nidText = extracted.nidNumber
                 dobText = extracted.dobDmy
                 mobileText = extracted.mobile11
-                nameEnText = extracted.englishName
-                fatherNameText = extracted.fatherNameEn
-                motherNameText = extracted.motherNameEn
+                genderText = extracted.gender
+
+                val mappedStudentBn = when (selectedDocType) {
+                    ScanDocumentType.FATHER_NID, ScanDocumentType.MOTHER_NID -> ""
+                    else -> extracted.banglaName
+                }
+                val mappedStudentEn = when (selectedDocType) {
+                    ScanDocumentType.FATHER_NID, ScanDocumentType.MOTHER_NID -> ""
+                    else -> extracted.englishName
+                }
+                val mappedFatherBn = when (selectedDocType) {
+                    ScanDocumentType.FATHER_NID -> extracted.banglaName
+                    ScanDocumentType.MOTHER_NID -> ""
+                    else -> extracted.fatherNameBn
+                }
+                val mappedFatherEn = when (selectedDocType) {
+                    ScanDocumentType.FATHER_NID -> extracted.englishName
+                    ScanDocumentType.MOTHER_NID -> ""
+                    else -> extracted.fatherNameEn
+                }
+                val mappedMotherBn = when (selectedDocType) {
+                    ScanDocumentType.MOTHER_NID -> extracted.banglaName
+                    ScanDocumentType.FATHER_NID -> ""
+                    else -> extracted.motherNameBn
+                }
+                val mappedMotherEn = when (selectedDocType) {
+                    ScanDocumentType.MOTHER_NID -> extracted.englishName
+                    ScanDocumentType.FATHER_NID -> ""
+                    else -> extracted.motherNameEn
+                }
+
+                nameBnText = mappedStudentBn
+                nameEnText = mappedStudentEn
+                fatherNameBnText = mappedFatherBn
+                fatherNameEnText = mappedFatherEn
+                motherNameBnText = mappedMotherBn
+                motherNameEnText = mappedMotherEn
+
+                nameBnMergeAction = DocumentOcrParser.smartMergeNameField(student.studentNameBn, mappedStudentBn)
+                nameEnMergeAction = DocumentOcrParser.smartMergeNameField(student.studentNameEn, mappedStudentEn)
+                fatherBnMergeAction = DocumentOcrParser.smartMergeNameField(
+                    student.customValue("cf_govt_father_name_bn"),
+                    mappedFatherBn
+                )
+                fatherEnMergeAction = DocumentOcrParser.smartMergeNameField(student.fatherNameEn, mappedFatherEn)
+                motherBnMergeAction = DocumentOcrParser.smartMergeNameField(
+                    student.customValue("cf_govt_mother_name_bn"),
+                    mappedMotherBn
+                )
+                motherEnMergeAction = DocumentOcrParser.smartMergeNameField(student.motherNameEn, mappedMotherEn)
+                genderMergeAction = DocumentOcrParser.smartMergeNameField(
+                    student.customValue("cf_govt_gender"),
+                    extracted.gender
+                )
 
                 applyBrn = extracted.brn17.isNotBlank() && selectedDocType == ScanDocumentType.BIRTH_REG
                 applyNid = extracted.nidNumber.isNotBlank() &&
                     (selectedDocType == ScanDocumentType.FATHER_NID || selectedDocType == ScanDocumentType.MOTHER_NID)
                 applyDob = extracted.dobDmy.isNotBlank()
                 applyMobile = extracted.mobile11.isNotBlank()
-                applyNameEn = extracted.englishName.isNotBlank() &&
-                    (selectedDocType == ScanDocumentType.BIRTH_REG || selectedDocType == ScanDocumentType.MOBILE_GENERAL)
-                applyFatherName = extracted.fatherNameEn.isNotBlank() && selectedDocType == ScanDocumentType.BIRTH_REG
-                applyMotherName = extracted.motherNameEn.isNotBlank() && selectedDocType == ScanDocumentType.BIRTH_REG
+
+                // Smart Non-Destructive Merge: auto-check only missing fields; preserve unchanged & guard conflicts!
+                applyNameBn = mappedStudentBn.isNotBlank() && nameBnMergeAction == NameMergeAction.AUTO_FILLED_MISSING
+                applyNameEn = mappedStudentEn.isNotBlank() && nameEnMergeAction == NameMergeAction.AUTO_FILLED_MISSING
+                applyFatherNameBn = mappedFatherBn.isNotBlank() && fatherBnMergeAction == NameMergeAction.AUTO_FILLED_MISSING
+                applyFatherNameEn = mappedFatherEn.isNotBlank() && fatherEnMergeAction == NameMergeAction.AUTO_FILLED_MISSING
+                applyMotherNameBn = mappedMotherBn.isNotBlank() && motherBnMergeAction == NameMergeAction.AUTO_FILLED_MISSING
+                applyMotherNameEn = mappedMotherEn.isNotBlank() && motherEnMergeAction == NameMergeAction.AUTO_FILLED_MISSING
+                applyGender = extracted.gender.isNotBlank() &&
+                    selectedDocType == ScanDocumentType.BIRTH_REG &&
+                    genderMergeAction == NameMergeAction.AUTO_FILLED_MISSING
             }.onFailure { err ->
                 scanError = err.message ?: if (isBangla) "কাগজ স্ক্যান করা যায়নি।" else "Could not scan document."
             }
@@ -122,6 +203,7 @@ fun DocumentScannerDialog(
     }
 
     val pickerActions = rememberCameraOrGalleryPhotoPicker(
+        createCameraUri = DocumentOcrParser::createTempOcrScanCameraUri,
         onCameraPhotoUriCaptured = startOcrScan,
         onGalleryPhotoUriPicked = startOcrScan,
         onPhotoBase64 = {}
@@ -140,8 +222,8 @@ fun DocumentScannerDialog(
         title = {
             Text(
                 text = when {
-                    activePreview != null && isBangla -> "অ্যাডমিন যাচাইকরণ (OCR Preview)"
-                    activePreview != null -> "Verify Scanned Data (Admin)"
+                    activePreview != null && isBangla -> "স্মার্ট ডকুমেন্ট যাচাই (OCR ও QR)"
+                    activePreview != null -> "Verify Scanned Data (Smart Merge)"
                     isBangla -> "অফলাইন ডকুমেন্ট স্ক্যানার"
                     else -> "Offline Smart Document Scanner"
                 },
@@ -153,7 +235,7 @@ fun DocumentScannerDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = 480.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -167,16 +249,20 @@ fun DocumentScannerDialog(
                     ) {
                         CircularProgressIndicator()
                         Text(
-                            text = if (isBangla) "অফলাইনে লেখা শনাক্ত করা হচ্ছে…" else "Reading document text offline with ML Kit…",
+                            text = if (isBangla) {
+                                "বাংলা-ইংরেজি OCR ও QR/PDF417 বারকোড অফলাইনে পড়া হচ্ছে…"
+                            } else {
+                                "Reading Bangla/English text & QR/PDF417 barcode offline…"
+                            },
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
                 } else if (activePreview == null) {
                     Text(
                         text = if (isBangla) {
-                            "কোন কাগজ স্ক্যান করবেন নির্বাচন করুন (ইন্টারনেট ছাড়াই কাজ করে):"
+                            "কোন কাগজ স্ক্যান করবেন নির্বাচন করুন (ইন্টারনেট ছাড়াই BDRIS, NID ও QR পড়ে):"
                         } else {
-                            "Select document type to scan offline (BRN, Parent NID, or Mobile):"
+                            "Select document type to scan offline (BDRIS, NID, PDF417/QR & Mobile):"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -188,7 +274,7 @@ fun DocumentScannerDialog(
                         ScanDocumentType.entries.forEach { docType ->
                             FilterChip(
                                 selected = selectedDocType == docType,
-                                onClick = { selectedDocType = docType },
+                                onClick = { selectedDocTypeKey = docType.key },
                                 label = {
                                     Text(docType.label(isBangla), style = MaterialTheme.typography.labelSmall)
                                 },
@@ -247,24 +333,36 @@ fun DocumentScannerDialog(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = if (isBangla) {
-                                "প্রোফাইলে যুক্ত করার আগে শনাক্তকৃত তথ্য যাচাই ও ঠিক করুন (${selectedDocType.labelBn})।"
-                            } else {
-                                "Review and edit detected fields (${selectedDocType.labelEn}) before applying to student profile."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(10.dp)
-                        )
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (isBangla) {
+                                    "স্মার্ট মার্জ চালু: খালি ঘরগুলো স্বয়ংক্রিয়ভাবে বসবে; পুরোনো নামের সাথে অমিল থাকলে হাইলাইট করা হয়েছে (${selectedDocType.labelBn})।"
+                                } else {
+                                    "Smart Merge active: missing names auto-fill; differing saved names are flagged before overwriting (${selectedDocType.labelEn})."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            if (activePreview.barcodePayload.isNotBlank()) {
+                                Text(
+                                    text = if (isBangla) "✓ QR / PDF417 বারকোড তথ্য যুক্ত হয়েছে" else "✓ QR / PDF417 barcode payload decoded",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                     }
 
                     if (!activePreview.hasAnyExtractedField()) {
                         Text(
                             text = if (isBangla) {
-                                "স্বয়ংক্রিয়ভাবে কোনো পরিষ্কার নম্বর পাওয়া যায়নি। নিচে হাতে লিখে অথবা পুনরায় পরিষ্কার ছবি তুলুন।"
+                                "স্বয়ংক্রিয়ভাবে কোনো পরিষ্কার নম্বর বা নাম পাওয়া যায়নি। নিচে হাতে লিখে অথবা পুনরায় পরিষ্কার ছবি তুলুন।"
                             } else {
-                                "No clean numbers matched automatically. You can type below or rescan a sharper photo."
+                                "No clean numbers or names matched automatically. You can type below or rescan a sharper photo."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
@@ -318,6 +416,22 @@ fun DocumentScannerDialog(
                         }
                     )
 
+                    if (selectedDocType == ScanDocumentType.BIRTH_REG && genderText.isNotBlank()) {
+                        VerifiedOcrFieldRow(
+                            checked = applyGender,
+                            onCheckedChange = { applyGender = it },
+                            label = if (isBangla) "লিঙ্গ (Gender)" else "Gender",
+                            value = genderText,
+                            onValueChange = {
+                                genderText = it
+                                applyGender = it.isNotBlank()
+                            },
+                            mergeAction = genderMergeAction,
+                            existingValue = student.customValue("cf_govt_gender"),
+                            isBangla = isBangla
+                        )
+                    }
+
                     if (selectedDocType == ScanDocumentType.MOBILE_GENERAL || mobileText.isNotBlank()) {
                         VerifiedOcrFieldRow(
                             checked = applyMobile,
@@ -331,7 +445,30 @@ fun DocumentScannerDialog(
                         )
                     }
 
-                    if (selectedDocType == ScanDocumentType.BIRTH_REG || selectedDocType == ScanDocumentType.MOBILE_GENERAL || nameEnText.isNotBlank()) {
+                    if (selectedDocType == ScanDocumentType.BIRTH_REG ||
+                        selectedDocType == ScanDocumentType.MOBILE_GENERAL ||
+                        nameBnText.isNotBlank()
+                    ) {
+                        VerifiedOcrFieldRow(
+                            checked = applyNameBn,
+                            onCheckedChange = { applyNameBn = it },
+                            label = if (isBangla) "শিক্ষার্থীর নাম (বাংলা)" else "Student Name (Bangla)",
+                            value = nameBnText,
+                            onValueChange = {
+                                nameBnText = it
+                                nameBnMergeAction = DocumentOcrParser.smartMergeNameField(student.studentNameBn, it)
+                                applyNameBn = it.isNotBlank()
+                            },
+                            mergeAction = nameBnMergeAction,
+                            existingValue = student.studentNameBn,
+                            isBangla = isBangla
+                        )
+                    }
+
+                    if (selectedDocType == ScanDocumentType.BIRTH_REG ||
+                        selectedDocType == ScanDocumentType.MOBILE_GENERAL ||
+                        nameEnText.isNotBlank()
+                    ) {
                         VerifiedOcrFieldRow(
                             checked = applyNameEn,
                             onCheckedChange = { applyNameEn = it },
@@ -339,34 +476,98 @@ fun DocumentScannerDialog(
                             value = nameEnText,
                             onValueChange = {
                                 nameEnText = it
+                                nameEnMergeAction = DocumentOcrParser.smartMergeNameField(student.studentNameEn, it)
                                 applyNameEn = it.isNotBlank()
-                            }
+                            },
+                            mergeAction = nameEnMergeAction,
+                            existingValue = student.studentNameEn,
+                            isBangla = isBangla
                         )
                     }
 
-                    if (selectedDocType == ScanDocumentType.BIRTH_REG || fatherNameText.isNotBlank()) {
+                    if (selectedDocType == ScanDocumentType.BIRTH_REG ||
+                        selectedDocType == ScanDocumentType.FATHER_NID ||
+                        fatherNameBnText.isNotBlank()
+                    ) {
                         VerifiedOcrFieldRow(
-                            checked = applyFatherName,
-                            onCheckedChange = { applyFatherName = it },
+                            checked = applyFatherNameBn,
+                            onCheckedChange = { applyFatherNameBn = it },
+                            label = if (isBangla) "পিতার নাম (বাংলা)" else "Father's Name (Bangla)",
+                            value = fatherNameBnText,
+                            onValueChange = {
+                                fatherNameBnText = it
+                                fatherBnMergeAction = DocumentOcrParser.smartMergeNameField(
+                                    student.customValue("cf_govt_father_name_bn"),
+                                    it
+                                )
+                                applyFatherNameBn = it.isNotBlank()
+                            },
+                            mergeAction = fatherBnMergeAction,
+                            existingValue = student.customValue("cf_govt_father_name_bn"),
+                            isBangla = isBangla
+                        )
+                    }
+
+                    if (selectedDocType == ScanDocumentType.BIRTH_REG ||
+                        selectedDocType == ScanDocumentType.FATHER_NID ||
+                        fatherNameEnText.isNotBlank()
+                    ) {
+                        VerifiedOcrFieldRow(
+                            checked = applyFatherNameEn,
+                            onCheckedChange = { applyFatherNameEn = it },
                             label = if (isBangla) "পিতার নাম (ইংরেজি)" else "Father's Name (English)",
-                            value = fatherNameText,
+                            value = fatherNameEnText,
                             onValueChange = {
-                                fatherNameText = it
-                                applyFatherName = it.isNotBlank()
-                            }
+                                fatherNameEnText = it
+                                fatherEnMergeAction = DocumentOcrParser.smartMergeNameField(student.fatherNameEn, it)
+                                applyFatherNameEn = it.isNotBlank()
+                            },
+                            mergeAction = fatherEnMergeAction,
+                            existingValue = student.fatherNameEn,
+                            isBangla = isBangla
                         )
                     }
 
-                    if (selectedDocType == ScanDocumentType.BIRTH_REG || motherNameText.isNotBlank()) {
+                    if (selectedDocType == ScanDocumentType.BIRTH_REG ||
+                        selectedDocType == ScanDocumentType.MOTHER_NID ||
+                        motherNameBnText.isNotBlank()
+                    ) {
                         VerifiedOcrFieldRow(
-                            checked = applyMotherName,
-                            onCheckedChange = { applyMotherName = it },
-                            label = if (isBangla) "মাতার নাম (ইংরেজি)" else "Mother's Name (English)",
-                            value = motherNameText,
+                            checked = applyMotherNameBn,
+                            onCheckedChange = { applyMotherNameBn = it },
+                            label = if (isBangla) "মাতার নাম (বাংলা)" else "Mother's Name (Bangla)",
+                            value = motherNameBnText,
                             onValueChange = {
-                                motherNameText = it
-                                applyMotherName = it.isNotBlank()
-                            }
+                                motherNameBnText = it
+                                motherBnMergeAction = DocumentOcrParser.smartMergeNameField(
+                                    student.customValue("cf_govt_mother_name_bn"),
+                                    it
+                                )
+                                applyMotherNameBn = it.isNotBlank()
+                            },
+                            mergeAction = motherBnMergeAction,
+                            existingValue = student.customValue("cf_govt_mother_name_bn"),
+                            isBangla = isBangla
+                        )
+                    }
+
+                    if (selectedDocType == ScanDocumentType.BIRTH_REG ||
+                        selectedDocType == ScanDocumentType.MOTHER_NID ||
+                        motherNameEnText.isNotBlank()
+                    ) {
+                        VerifiedOcrFieldRow(
+                            checked = applyMotherNameEn,
+                            onCheckedChange = { applyMotherNameEn = it },
+                            label = if (isBangla) "মাতার নাম (ইংরেজি)" else "Mother's Name (English)",
+                            value = motherNameEnText,
+                            onValueChange = {
+                                motherNameEnText = it
+                                motherEnMergeAction = DocumentOcrParser.smartMergeNameField(student.motherNameEn, it)
+                                applyMotherNameEn = it.isNotBlank()
+                            },
+                            mergeAction = motherEnMergeAction,
+                            existingValue = student.motherNameEn,
+                            isBangla = isBangla
                         )
                     }
 
@@ -412,7 +613,10 @@ fun DocumentScannerDialog(
                     onClick = {
                         var next = student
                         if (applyBrn && brnText.isNotBlank()) {
-                            next = next.withCustomValue("cf_govt_brn", GovtPortalHelper.cleanDigits(brnText).ifBlank { brnText.trim() })
+                            next = next.withCustomValue(
+                                "cf_govt_brn",
+                                GovtPortalHelper.cleanDigits(brnText).ifBlank { brnText.trim() }
+                            )
                         }
                         if (applyNid && nidText.isNotBlank()) {
                             val cleanNid = GovtPortalHelper.cleanDigits(nidText).ifBlank { nidText.trim() }
@@ -424,25 +628,37 @@ fun DocumentScannerDialog(
                         }
                         if (applyDob && dobText.isNotBlank()) {
                             val cleanDob = dobText.trim()
-                            when (selectedDocType) {
-                                ScanDocumentType.FATHER_NID -> next = next.withCustomValue("cf_govt_father_dob", cleanDob)
-                                ScanDocumentType.MOTHER_NID -> next = next.withCustomValue("cf_govt_mother_dob", cleanDob)
-                                else -> next = next.copy(dateOfBirth = cleanDob)
+                            next = when (selectedDocType) {
+                                ScanDocumentType.FATHER_NID -> next.withCustomValue("cf_govt_father_dob", cleanDob)
+                                ScanDocumentType.MOTHER_NID -> next.withCustomValue("cf_govt_mother_dob", cleanDob)
+                                else -> next.copy(dateOfBirth = cleanDob)
                             }
+                        }
+                        if (applyGender && genderText.isNotBlank()) {
+                            next = next.withCustomValue("cf_govt_gender", genderText.trim())
                         }
                         if (applyMobile && mobileText.isNotBlank()) {
                             val cleanPhone = GovtPortalHelper.normalizeBdPhone11(mobileText).ifBlank { mobileText.trim() }
                             next = next.copy(guardianPhone = cleanPhone)
                                 .withCustomValue("cf_govt_mfs_number", cleanPhone)
                         }
+                        if (applyNameBn && nameBnText.isNotBlank()) {
+                            next = next.copy(studentNameBn = nameBnText.trim())
+                        }
                         if (applyNameEn && nameEnText.isNotBlank()) {
                             next = next.copy(studentNameEn = nameEnText.trim())
                         }
-                        if (applyFatherName && fatherNameText.isNotBlank()) {
-                            next = next.copy(fatherNameEn = fatherNameText.trim())
+                        if (applyFatherNameBn && fatherNameBnText.isNotBlank()) {
+                            next = next.withCustomValue("cf_govt_father_name_bn", fatherNameBnText.trim())
                         }
-                        if (applyMotherName && motherNameText.isNotBlank()) {
-                            next = next.copy(motherNameEn = motherNameText.trim())
+                        if (applyFatherNameEn && fatherNameEnText.isNotBlank()) {
+                            next = next.copy(fatherNameEn = fatherNameEnText.trim())
+                        }
+                        if (applyMotherNameBn && motherNameBnText.isNotBlank()) {
+                            next = next.withCustomValue("cf_govt_mother_name_bn", motherNameBnText.trim())
+                        }
+                        if (applyMotherNameEn && motherNameEnText.isNotBlank()) {
+                            next = next.copy(motherNameEn = motherNameEnText.trim())
                         }
                         onApplyToStudent(next)
                     },
@@ -472,23 +688,72 @@ private fun VerifiedOcrFieldRow(
     onCheckedChange: (Boolean) -> Unit,
     label: String,
     value: String,
-    onValueChange: (String) -> Unit
+    onValueChange: (String) -> Unit,
+    mergeAction: NameMergeAction? = null,
+    existingValue: String = "",
+    isBangla: Boolean = true
 ) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Checkbox(
-            checked = checked,
-            onCheckedChange = onCheckedChange
-        )
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            label = { Text(label) },
-            singleLine = true,
-            modifier = Modifier.weight(1f)
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Checkbox(
+                checked = checked,
+                onCheckedChange = onCheckedChange
+            )
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                label = { Text(label) },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        if (mergeAction != null && value.isNotBlank()) {
+            when (mergeAction) {
+                NameMergeAction.CONFLICT_CHANGED -> {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 48.dp)
+                    ) {
+                        Text(
+                            text = if (isBangla) {
+                                "⚠️ ভিন্ন তথ্য! সংরক্ষিত: \"$existingValue\" — বদলাতে টিক দিন"
+                            } else {
+                                "⚠️ Differs from saved: \"$existingValue\" — check to overwrite"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                NameMergeAction.AUTO_FILLED_MISSING -> {
+                    Text(
+                        text = if (isBangla) "✓ খালি ঘর স্বয়ংক্রিয়ভাবে পূরণ হবে (Auto-Fill)" else "✓ Missing field will auto-fill",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 48.dp)
+                    )
+                }
+                NameMergeAction.UNCHANGED -> {
+                    Text(
+                        text = if (isBangla) "আগের নামের সাথে মিল আছে (Unchanged)" else "Matches saved record (Unchanged)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 48.dp)
+                    )
+                }
+            }
+        }
     }
 }

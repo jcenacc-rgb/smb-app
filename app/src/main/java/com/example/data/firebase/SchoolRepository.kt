@@ -2701,6 +2701,27 @@ class SchoolRepository(
         }
     }
 
+    suspend fun updateModuleInputControls(
+        schoolId: String,
+        settings: com.example.data.model.ModuleControlSettings
+    ): Result<Unit> {
+        val cleanId = requireSchoolId(schoolId)
+        val path = "schools/$cleanId"
+        return try {
+            val payload = settings.toUpdateMap().toMutableMap()
+            payload["appVersion"] = WriteVersionGuard.APP_WRITE_VERSION
+            payload["updatedByRole"] = WriteVersionGuard.UPDATED_BY_ROLE_ADMIN
+            payload["updatedAt"] = FieldValue.serverTimestamp()
+            schoolDoc(cleanId).update(payload).awaitWriteOfflineSafe()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateStudentDrivePhotoRefs(
         schoolId: String,
         studentId: String,

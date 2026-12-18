@@ -94,6 +94,7 @@ fun PromotionRollManagerScreen(
     selectedYear: Int,
     initialSelectedClass: String?,
     isAdmin: Boolean,
+    canEditPromotion: Boolean = isAdmin,
     isSaving: Boolean,
     onSaveBatch: (
         updatesByStudentId: Map<String, Map<String, Any>>,
@@ -107,6 +108,7 @@ fun PromotionRollManagerScreen(
     BackHandler(onBack = onBack)
 
     val strings = LocalAppStrings.current
+    val canModify = isAdmin && canEditPromotion
     val normalizedExams = remember(examConfigs) { ExamDefaults.ensureThreeExams(examConfigs) }
     val finalExam = remember(normalizedExams) {
         normalizedExams.firstOrNull { ExamResultCalculator.isFinalExam(it) } ?: normalizedExams.last()
@@ -396,6 +398,22 @@ fun PromotionRollManagerScreen(
 
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!canModify) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("promo_locked_banner")
+                            ) {
+                                Text(
+                                    text = "শ্রেণি উন্নীতকরণ ও বাল্ক টুলস অ্যাডমিন প্যানেল থেকে বন্ধ রাখা হয়েছে (Read-Only)।",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -409,7 +427,7 @@ fun PromotionRollManagerScreen(
                             )
                             FilledTonalButton(
                                 onClick = { autoNumberRolls() },
-                                enabled = orderedIds.isNotEmpty(),
+                                enabled = canModify && orderedIds.isNotEmpty(),
                                 modifier = Modifier
                                     .height(48.dp)
                                     .testTag("promo_autonumber_button")
@@ -422,7 +440,7 @@ fun PromotionRollManagerScreen(
 
                         OutlinedButton(
                             onClick = { autoApplyFinalExamMerit() },
-                            enabled = orderedIds.isNotEmpty(),
+                            enabled = canModify && orderedIds.isNotEmpty(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
@@ -507,6 +525,7 @@ fun PromotionRollManagerScreen(
                                     ) {
                                         TextButton(
                                             onClick = { positionEditStudentId = stuId },
+                                            enabled = canModify,
                                             modifier = Modifier.testTag("promo_set_pos_$stuId")
                                         ) {
                                             Text(
@@ -517,14 +536,14 @@ fun PromotionRollManagerScreen(
                                         }
                                         IconButton(
                                             onClick = { movePosition(idx, -1) },
-                                            enabled = idx > 0,
+                                            enabled = canModify && idx > 0,
                                             modifier = Modifier.size(48.dp)
                                         ) {
                                             Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up")
                                         }
                                         IconButton(
                                             onClick = { movePosition(idx, +1) },
-                                            enabled = idx < orderedIds.lastIndex,
+                                            enabled = canModify && idx < orderedIds.lastIndex,
                                             modifier = Modifier.size(48.dp)
                                         ) {
                                             Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down")
@@ -541,7 +560,8 @@ fun PromotionRollManagerScreen(
                                     val hasNextStudent = idx < orderedIds.lastIndex
                                     OutlinedTextField(
                                         value = draft.currentRoll,
-                                        onValueChange = { v -> drafts[stuId] = draft.copy(currentRoll = v) },
+                                        onValueChange = { v -> if (canModify) drafts[stuId] = draft.copy(currentRoll = v) },
+                                        readOnly = !canModify,
                                         label = { Text("$selectedYear Roll") },
                                         keyboardOptions = KeyboardOptions(
                                             keyboardType = KeyboardType.Number,
@@ -557,7 +577,8 @@ fun PromotionRollManagerScreen(
                                     )
                                     OutlinedTextField(
                                         value = draft.nextYearRoll,
-                                        onValueChange = { v -> drafts[stuId] = draft.copy(nextYearRoll = v) },
+                                        onValueChange = { v -> if (canModify) drafts[stuId] = draft.copy(nextYearRoll = v) },
+                                        readOnly = !canModify,
                                         label = { Text("${selectedYear + 1} Position/Roll") },
                                         keyboardOptions = KeyboardOptions(
                                             keyboardType = KeyboardType.Number,
@@ -581,7 +602,8 @@ fun PromotionRollManagerScreen(
                                     listOf("Studying", "Promoted", "Not Promoted").forEach { option ->
                                         FilterChip(
                                             selected = draft.status == option,
-                                            onClick = { drafts[stuId] = draft.copy(status = option) },
+                                            onClick = { if (canModify) drafts[stuId] = draft.copy(status = option) },
+                                            enabled = canModify,
                                             label = { Text(option) },
                                             modifier = Modifier.testTag("promo_status_${stuId}_${option.replace(" ", "_").lowercase()}")
                                         )
@@ -609,7 +631,7 @@ fun PromotionRollManagerScreen(
                     ) {
                         Button(
                             onClick = { saveAllChanges() },
-                            enabled = !isSaving && classStudents.isNotEmpty(),
+                            enabled = !isSaving && canModify && classStudents.isNotEmpty(),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -627,7 +649,7 @@ fun PromotionRollManagerScreen(
                                 Text(if (isAdmin) "Save Positions & Status" else "Submit to Admin", maxLines = 1)
                             }
                         }
-                        if (isAdmin) {
+                        if (canModify) {
                             OutlinedButton(
                                 onClick = {
                                     saveAllChanges {

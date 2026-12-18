@@ -121,6 +121,9 @@ fun BatchEntryScreen(
     teacherProfile: TeacherProfile? = null,
     selectedYear: Int,
     isAdmin: Boolean = true,
+    canEditProfiles: Boolean = isAdmin,
+    canEditMarks: Boolean = isAdmin,
+    isExamMarksModuleEnabled: Boolean = true,
     isSaving: Boolean,
     isMarksArchiveLocked: Boolean = false,
     archiveLockMessage: String = "",
@@ -164,7 +167,13 @@ fun BatchEntryScreen(
         )
     }
     val draftEdits = remember { mutableStateMapOf<String, StudentRecord>() }
-    val isBatchExamMarksLocked = selectedMode == BatchMode.EXAM_MARKS && isMarksArchiveLocked
+    val isBatchExamMarksLocked = selectedMode == BatchMode.EXAM_MARKS && (isMarksArchiveLocked || !isExamMarksModuleEnabled)
+    val isMarksWriteAllowed = canEditMarks && isExamMarksModuleEnabled && !isMarksArchiveLocked
+    val canEditCurrentMode = when (selectedMode) {
+        BatchMode.EXAM_MARKS -> isMarksWriteAllowed
+        BatchMode.CLASS_RESULTS -> false
+        BatchMode.ATTENDANCE, BatchMode.SUBJECT_FIELDS, BatchMode.YEARLY -> canEditProfiles
+    }
 
     val allStudents = (studentsState as? UiState.Success)?.data ?: emptyList()
     val classStudents = remember(allStudents, selectedClass) {
@@ -246,8 +255,8 @@ fun BatchEntryScreen(
     LaunchedEffect(selectedYear) {
         draftEdits.clear()
     }
-    LaunchedEffect(isAdmin) {
-        if (!isAdmin) {
+    LaunchedEffect(canEditCurrentMode, selectedMode) {
+        if (!canEditCurrentMode) {
             draftEdits.clear()
         }
     }
@@ -269,8 +278,8 @@ fun BatchEntryScreen(
     var restoredDraftForScope by remember { mutableStateOf("") }
     var hasUserEditedBatchDraft by remember { mutableStateOf(false) }
 
-    LaunchedEffect(initialBatchDraftJson, batchScopeKey, classStudents, isAdmin, isBatchExamMarksLocked) {
-        if (!isAdmin || isBatchExamMarksLocked || classStudents.isEmpty() || initialBatchDraftJson.isBlank()) return@LaunchedEffect
+    LaunchedEffect(initialBatchDraftJson, batchScopeKey, classStudents, canEditCurrentMode, isBatchExamMarksLocked) {
+        if (!canEditCurrentMode || isBatchExamMarksLocked || classStudents.isEmpty() || initialBatchDraftJson.isBlank()) return@LaunchedEffect
         if (restoredDraftForScope == batchScopeKey || draftEdits.isNotEmpty()) return@LaunchedEffect
         val decoded = BatchDraftCodec.decodeDraftMap(initialBatchDraftJson) ?: return@LaunchedEffect
         if (decoded.first == batchScopeKey && decoded.second.isNotEmpty()) {
@@ -324,8 +333,8 @@ fun BatchEntryScreen(
     }
 
     val draftSnapshot = draftEdits.toMap()
-    LaunchedEffect(draftSnapshot, batchScopeKey, hasUserEditedBatchDraft, isAdmin) {
-        if (!isAdmin || !hasUserEditedBatchDraft) return@LaunchedEffect
+    LaunchedEffect(draftSnapshot, batchScopeKey, hasUserEditedBatchDraft, canEditCurrentMode) {
+        if (!canEditCurrentMode || !hasUserEditedBatchDraft) return@LaunchedEffect
         delay(350L)
         if (draftSnapshot.isEmpty()) {
             onClearBatchDraft()
@@ -522,6 +531,38 @@ fun BatchEntryScreen(
                 }
 
                 if (selectedMode == BatchMode.EXAM_MARKS) {
+                    if (!isExamMarksModuleEnabled) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("batch_exam_module_disabled_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (strings.language == com.example.ui.i18n.AppLanguage.BN) {
+                                        "পরীক্ষার নম্বর ও ব্যাচ এন্ট্রি মডিউলটি অ্যাডমিন কর্তৃক বন্ধ রাখা হয়েছে (Read-Only)।"
+                                    } else {
+                                        "Exam Marks & Batch Entry is paused by Admin (Read-Only)."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+                    }
                     if (archiveLockMessage.isNotBlank() || isMarksArchiveLocked) {
                         Surface(
                             color = if (isMarksArchiveLocked) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.tertiaryContainer,
@@ -686,7 +727,7 @@ fun BatchEntryScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    if (isAdmin) {
+                                    if (isMarksWriteAllowed) {
                                         OutlinedButton(
                                             onClick = {
                                                 subjectMarksImportLauncher.launch(
@@ -716,7 +757,7 @@ fun BatchEntryScreen(
                     }
                 }
 
-                if (isAdmin && classStudents.isNotEmpty()) {
+                if (canEditProfiles && classStudents.isNotEmpty()) {
                     when (selectedMode) {
                         BatchMode.ATTENDANCE -> {
                             Row(
@@ -784,7 +825,7 @@ fun BatchEntryScreen(
         }
     }
 
-    val hasSaveBar = isAdmin && draftEdits.isNotEmpty() && selectedMode != BatchMode.CLASS_RESULTS && !isBatchExamMarksLocked
+    val hasSaveBar = canEditCurrentMode && draftEdits.isNotEmpty() && selectedMode != BatchMode.CLASS_RESULTS && !isBatchExamMarksLocked
 
     if (selectedMode == BatchMode.CLASS_RESULTS && studentsState is UiState.Success && classStudents.isNotEmpty()) {
         Box(modifier = modifier.fillMaxSize()) {
@@ -888,7 +929,7 @@ fun BatchEntryScreen(
                                     EmptyRegisterState(
                                         academicYear = selectedYear,
                                         hasActiveFilter = false,
-                                        isAdmin = isAdmin,
+                                        isAdmin = canEditProfiles,
                                         onAddStudent = onAddStudent,
                                         onClearFilters = {}
                                     )
@@ -921,15 +962,15 @@ fun BatchEntryScreen(
                                                 isDirty = isDirty,
                                                 isLastRow = isLastRow,
                                                 hasSaveBar = hasSaveBar,
-                                                isReadOnly = !isAdmin,
-                                                isMarksReadOnly = isBatchExamMarksLocked || !isAdmin,
+                                                isReadOnly = !canEditProfiles,
+                                                isMarksReadOnly = !isMarksWriteAllowed,
                                                 requesterFor = { slotKey -> requesterFor(original.id, slotKey) },
                                                 onAdvanceToNextStudent = { nextSlotKey ->
                                                     advanceToNextStudentRow(rowIndex, nextSlotKey, isTabletTwoCol = true)
                                                 },
                                                 onClearFocus = { focusManager.clearFocus() },
                                                 onUpdate = { updated ->
-                                                    if (isAdmin) {
+                                                    if (canEditCurrentMode) {
                                                         hasUserEditedBatchDraft = true
                                                         onBatchInputActivity()
                                                         draftEdits[original.id] = updated
@@ -964,15 +1005,15 @@ fun BatchEntryScreen(
                                         isDirty = isDirty,
                                         isLastRow = isLastRow,
                                         hasSaveBar = hasSaveBar,
-                                        isReadOnly = !isAdmin,
-                                        isMarksReadOnly = isBatchExamMarksLocked || !isAdmin,
+                                        isReadOnly = !canEditProfiles,
+                                        isMarksReadOnly = !isMarksWriteAllowed,
                                         requesterFor = { slotKey -> requesterFor(original.id, slotKey) },
                                         onAdvanceToNextStudent = { nextSlotKey ->
                                             advanceToNextStudentRow(rowIndex, nextSlotKey, isTabletTwoCol = false)
                                         },
                                         onClearFocus = { focusManager.clearFocus() },
                                         onUpdate = { updated ->
-                                            if (isAdmin) {
+                                            if (canEditCurrentMode) {
                                                 hasUserEditedBatchDraft = true
                                                 onBatchInputActivity()
                                                 draftEdits[original.id] = updated
@@ -1136,7 +1177,7 @@ fun BatchEntryScreen(
                             Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             val saveTxt = if (selectedMode == BatchMode.EXAM_MARKS && activeExamSpec != null) {
-                                if (isAdmin) "${strings.saveClassSubjectMarks} (${draftEdits.size})"
+                                if (isMarksWriteAllowed) "${strings.saveClassSubjectMarks} (${draftEdits.size})"
                                 else "${strings.submitClassSubjectMarks} (${draftEdits.size})"
                             } else {
                                 "${strings.saveButton} ${draftEdits.size} ${strings.studentsCountWord}"

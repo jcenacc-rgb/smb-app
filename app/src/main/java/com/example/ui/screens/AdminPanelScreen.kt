@@ -71,6 +71,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -102,6 +103,7 @@ import com.example.data.model.DpeHolidayEntry
 import com.example.data.model.ExamDefaults
 import com.example.data.model.ExamTermConfig
 import com.example.data.model.GuardianAccountMember
+import com.example.data.model.ModuleControlSettings
 import com.example.data.model.PersistentUndoPayload
 import com.example.data.model.PinAccountRecord
 import com.example.data.model.PinSecurityHelper
@@ -246,6 +248,7 @@ fun AdminPanelScreen(
     onImportHolidaysText: (String, () -> Unit) -> Unit = { _, done -> done() },
     onImportHolidayFile: (Uri, () -> Unit) -> Unit = { _, done -> done() },
     onDeleteHolidayEntry: (String) -> Unit = {},
+    onUpdateModuleControls: (ModuleControlSettings) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (!isAdmin) return
@@ -459,6 +462,17 @@ fun AdminPanelScreen(
                     onImportHolidaysText = onImportHolidaysText,
                     onImportHolidayFile = onImportHolidayFile,
                     onDeleteHolidayEntry = onDeleteHolidayEntry
+                )
+            }
+
+            // 1B. Module & Teacher Input Controls Sub-Panel (persistent Firestore-synced On/Off switches)
+            item(key = "admin_module_teacher_controls") {
+                val controls = workspace?.moduleControlSettings() ?: ModuleControlSettings()
+                ModuleAndTeacherControlsCard(
+                    controls = controls,
+                    isSaving = isSaving,
+                    isBn = isBn,
+                    onUpdateControls = onUpdateModuleControls
                 )
             }
 
@@ -1866,3 +1880,217 @@ fun AdminPanelScreen(
         )
     }
 }
+
+@Composable
+private fun ModuleAndTeacherControlsCard(
+    controls: ModuleControlSettings,
+    isSaving: Boolean,
+    isBn: Boolean,
+    onUpdateControls: (ModuleControlSettings) -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_module_teacher_controls_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    androidx.compose.foundation.layout.Box(
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "মডিউল ও শিক্ষক ইনপুট নিয়ন্ত্রণ (Module & Teacher Controls)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (isBn) {
+                            "স্কুলের মডিউল ও শিক্ষকদের ইনপুট অনুমতি লাইভ অন/অফ করুন। অ্যাডমিনের দৈনিক হাজিরা ইনপুট সর্বদা সক্রিয় থাকে।"
+                        } else {
+                            "Live persistent toggles for module access & teacher data entry. Daily Attendance Input remains permanently active for Admin."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = if (isBn) {
+                            "দৈনিক হাজিরা খাতা (Daily Attendance Input): অ্যাডমিনের জন্য সর্বদা চালু"
+                        } else {
+                            "Daily Attendance Input: Permanently Active for Admin"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
+            ModuleControlToggleRow(
+                title = if (isBn) "শিক্ষক তথ্য ইনপুট অনুমতি (Teacher Data Input Permission)" else "Teacher Data Input Permission",
+                subtitle = if (isBn) {
+                    "বন্ধ থাকলে শিক্ষকরা শুধু দেখতে পারবেন (Read-Only)। চালু করলে অনুমোদিত শিক্ষকরা নম্বর, হাজিরা ও শিক্ষার্থী প্রোফাইল এডিট করতে পারবেন (অ্যাডমিন প্যানেল সর্বদা গোপন থাকবে)।"
+                } else {
+                    "OFF (default) = Teachers 100% Read-Only. ON = Approved Teachers can edit marks, attendance & student profiles (Admin Panel stays hidden)."
+                },
+                checked = controls.teacherDataInputEnabled,
+                enabled = !isSaving,
+                testTag = "switch_teacher_data_input",
+                onCheckedChange = { checked ->
+                    onUpdateControls(controls.copy(teacherDataInputEnabled = checked))
+                }
+            )
+
+            HorizontalDivider()
+
+            ModuleControlToggleRow(
+                title = if (isBn) "পরীক্ষার নম্বর ও ব্যাচ এন্ট্রি (Exam Marks & Batch Entry)" else "Exam Marks & Batch Entry",
+                subtitle = if (isBn) {
+                    "বন্ধ থাকলে নম্বর ও ব্যাচ মার্কস এডিট লক থাকবে; মার্কশিট ও ক্লাস রেজাল্ট শুধু পড়া যাবে।"
+                } else {
+                    "ON (default). OFF locks marks & batch marks input while keeping read-only marksheets & results viewable."
+                },
+                checked = controls.examMarksBatchEntryEnabled,
+                enabled = !isSaving,
+                testTag = "switch_exam_marks_batch",
+                onCheckedChange = { checked ->
+                    onUpdateControls(controls.copy(examMarksBatchEntryEnabled = checked))
+                }
+            )
+
+            HorizontalDivider()
+
+            ModuleControlToggleRow(
+                title = if (isBn) "সরকারি পোর্টাল এডিট (Govt. Portals Edit: উপবৃত্তি/কাব/বৃত্তি)" else "Govt. Portals Edit (Stipend/Scout/Scholarship)",
+                subtitle = if (isBn) {
+                    "বন্ধ থাকলে Quick Fill, জমা বাটন, বৃত্তি নির্বাচন/ইমপোর্ট ও কাস্টম পোর্টাল এডিট বন্ধ থাকবে; তালিকা ও এক্সপোর্ট সচল থাকবে।"
+                } else {
+                    "ON (default). OFF locks Quick Fill, Submitted toggles, Scholarship edits/import & threshold/portal edits while keeping lists & exports active."
+                },
+                checked = controls.govtPortalsEditEnabled,
+                enabled = !isSaving,
+                testTag = "switch_govt_portals_edit",
+                onCheckedChange = { checked ->
+                    onUpdateControls(controls.copy(govtPortalsEditEnabled = checked))
+                }
+            )
+
+            HorizontalDivider()
+
+            ModuleControlToggleRow(
+                title = if (isBn) "অফলাইন ডকুমেন্ট স্ক্যানার (Offline Document Scanner)" else "Offline Document Scanner",
+                subtitle = if (isBn) {
+                    "বন্ধ থাকলে শিক্ষার্থী প্রোফাইল এডিটরের স্ক্যানার বাটন লুকানো থাকবে এবং র‍্যাম সাশ্রয় হবে।"
+                } else {
+                    "ON (default). OFF hides the built-in scanner button inside student profiles."
+                },
+                checked = controls.offlineDocScannerEnabled,
+                enabled = !isSaving,
+                testTag = "switch_offline_doc_scanner",
+                onCheckedChange = { checked ->
+                    onUpdateControls(controls.copy(offlineDocScannerEnabled = checked))
+                }
+            )
+
+            HorizontalDivider()
+
+            ModuleControlToggleRow(
+                title = if (isBn) "শ্রেণি উন্নীতকরণ ও বাল্ক টুলস (Class Promotion & Bulk Tools)" else "Class Promotion & Bulk Tools",
+                subtitle = if (isBn) {
+                    "বন্ধ থাকলে রোল ও প্রমোশন ম্যানেজার, অটো মেধাক্রম এবং বার্ষিক প্রমোশন লক থাকবে।"
+                } else {
+                    "ON (default). OFF locks Promotion & Roll Manager, auto-merit, save batch, and year rollover."
+                },
+                checked = controls.classPromotionBulkToolsEnabled,
+                enabled = !isSaving,
+                testTag = "switch_class_promotion_tools",
+                onCheckedChange = { checked ->
+                    onUpdateControls(controls.copy(classPromotionBulkToolsEnabled = checked))
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModuleControlToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            modifier = Modifier.testTag(testTag)
+        )
+    }
+}
+

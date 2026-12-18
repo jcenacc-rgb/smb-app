@@ -163,6 +163,7 @@ fun AttendanceSheetScreen(
     attendanceLogsState: UiState<List<AttendanceLog>>,
     selectedYear: Int,
     isAdmin: Boolean,
+    canMarkAttendance: Boolean = isAdmin,
     isSaving: Boolean,
     initialSelectedClass: String? = null,
     initialDraftJson: String = "",
@@ -208,12 +209,12 @@ fun AttendanceSheetScreen(
     var hasUserEditedAttendance by remember(selectedClass, activeDateKey) { mutableStateOf(false) }
 
     // Sync draft from Firestore log or local unsaved draft whenever class, active date, or remote logs refresh
-    LaunchedEffect(selectedClass, activeDateKey, classLogsByDate[activeDateKey], initialDraftJson, isAdmin) {
+    LaunchedEffect(selectedClass, activeDateKey, classLogsByDate[activeDateKey], initialDraftJson, canMarkAttendance) {
         draftStatuses.clear()
         classLogsByDate[activeDateKey]?.statuses?.forEach { (stuId, code) ->
             draftStatuses[stuId] = code
         }
-        if (isAdmin && initialDraftJson.isNotBlank()) {
+        if (canMarkAttendance && initialDraftJson.isNotBlank()) {
             val decoded = BatchDraftCodec.decodeDraftMap(initialDraftJson)
             if (decoded != null && decoded.first == attendanceScopeKey && decoded.second.isNotEmpty()) {
                 decoded.second.forEach { (stuId, code) ->
@@ -224,8 +225,8 @@ fun AttendanceSheetScreen(
     }
 
     val attendanceSnapshot = draftStatuses.toMap()
-    LaunchedEffect(attendanceSnapshot, attendanceScopeKey, hasUserEditedAttendance, isAdmin) {
-        if (!isAdmin || !hasUserEditedAttendance) return@LaunchedEffect
+    LaunchedEffect(attendanceSnapshot, attendanceScopeKey, hasUserEditedAttendance, canMarkAttendance) {
+        if (!canMarkAttendance || !hasUserEditedAttendance) return@LaunchedEffect
         delay(350L)
         if (attendanceSnapshot.isEmpty()) {
             onClearDraft()
@@ -288,7 +289,7 @@ fun AttendanceSheetScreen(
 
         // Role behavior pill
         Surface(
-            color = if (isAdmin) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            color = if (canMarkAttendance) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
             else MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f),
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier
@@ -309,8 +310,10 @@ fun AttendanceSheetScreen(
                 Text(
                     text = if (isAdmin) {
                         "$selectedClass Attendance Sheet • Admin Mode (updates apply live)"
+                    } else if (canMarkAttendance) {
+                        "$selectedClass Attendance Sheet • Teacher Input Enabled (updates apply live)"
                     } else {
-                        "$selectedClass Attendance Sheet • Read-Only Mode (Only School Admin can mark attendance)"
+                        "$selectedClass Attendance Sheet • Read-Only Mode (Teacher Input Disabled by Admin)"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -356,7 +359,7 @@ fun AttendanceSheetScreen(
                     classStudents = classStudents,
                     classLogsByDate = classLogsByDate,
                     draftStatuses = draftStatuses,
-                    isAdmin = isAdmin,
+                    isAdmin = canMarkAttendance,
                     isSaving = isSaving,
                     onSelectDate = { activeDateKey = it },
                     onShiftWeek = { deltaWeeks ->

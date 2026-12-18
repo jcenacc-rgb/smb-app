@@ -33,6 +33,7 @@ import com.example.data.model.HolidayCalendarEvaluator
 import com.example.data.model.LessonPlanRecord
 import com.example.data.model.MarkValidation
 import com.example.data.model.MarksheetSubjectSpec
+import com.example.data.model.ModuleControlSettings
 import com.example.data.model.NotificationCategories
 import com.example.data.model.NotificationRecipientRoles
 import com.example.data.model.ParentNotice
@@ -379,6 +380,30 @@ class SchoolViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    val moduleControlSettingsState: StateFlow<ModuleControlSettings> = schoolWorkspaceState
+        .map { state ->
+            (state as? UiState.Success)?.data?.moduleControlSettings() ?: ModuleControlSettings()
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ModuleControlSettings())
+
+    val canInputDataState: StateFlow<Boolean> = combine(
+        isAdminState,
+        schoolWorkspaceState,
+        isClientOutdatedState
+    ) { isAdmin, wsState, isOutdated ->
+        if (isOutdated) {
+            false
+        } else if (isAdmin) {
+            true
+        } else {
+            val ws = (wsState as? UiState.Success)?.data
+            val member = ws?.findTeacher(deviceId, teacherPhone)
+            val isApprovedTeacher = member != null &&
+                member.normalizedApprovalStatus() == TeacherApprovalStatuses.APPROVED
+            isApprovedTeacher && ws?.teacherDataInputEnabled == true
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, initialCachedIsAdmin)
+
     private fun requireAdminWriteAccess(): Boolean {
         if (isClientOutdatedState.value) {
             _feedbackMessage.value = "অনুগ্রহ করে অ্যাপটি আপডেট করুন / Please update to the latest version before making changes."
@@ -386,6 +411,18 @@ class SchoolViewModel(
         }
         if (!isAdminState.value) {
             _feedbackMessage.value = "শুধুমাত্র অ্যাডমিন তথ্য পরিবর্তন করতে পারবেন (Read-Only Mode)।"
+            return false
+        }
+        return true
+    }
+
+    private fun requireDataInputAccess(): Boolean {
+        if (isClientOutdatedState.value) {
+            _feedbackMessage.value = "অনুগ্রহ করে অ্যাপটি আপডেট করুন / Please update to the latest version before making changes."
+            return false
+        }
+        if (!canInputDataState.value) {
+            _feedbackMessage.value = "শুধুমাত্র অ্যাডমিন বা অনুমোদিত শিক্ষক (অনুমতি চালু থাকলে) তথ্য পরিবর্তন করতে পারবেন (Read-Only Mode)।"
             return false
         }
         return true
@@ -888,10 +925,19 @@ class SchoolViewModel(
         onPhotoCreatedForNewStudent: (createdStudent: StudentRecord, photoBytes: ByteArray) -> Unit = { _, _ -> },
         onSuccess: () -> Unit = {}
     ) {
-        if (!requireAdminWriteAccess()) return
+        if (!requireDataInputAccess()) return
         val actor = activeActorName()
         val existingStudent = (studentsState.value as? UiState.Success)?.data
             ?.firstOrNull { it.id == student.id && student.id.isNotBlank() }
+
+        val moduleControls = moduleControlSettingsState.value
+        if (existingStudent != null && !moduleControls.examMarksBatchEntryEnabled) {
+            val examChanged = student.examResults != existingStudent.examResults
+            if (examChanged) {
+                _feedbackMessage.value = "Exam Marks & Batch Entry is currently turned OFF by School Admin."
+                return
+            }
+        }
 
         // Enforce 2-month post-calendar-year archive lock for marks changes
         val targetEval = evaluateArchiveLockForYear(student.academicYear.toInt())
@@ -1037,13 +1083,32 @@ class SchoolViewModel(
         customDetails: String? = null,
         onSuccess: () -> Unit = {}
     ) {
-        if (!requireAdminWriteAccess()) return
+        if (!requireDataInputAccess()) return
         val actor = activeActorName()
         val activeStudents = (studentsState.value as? UiState.Success)?.data.orEmpty().associateBy { it.id }
 
+        val moduleControls = moduleControlSettingsState.value
         val yearEval = evaluateArchiveLockForYear(_selectedYear.value)
         val hasMarksWrite = updatesByStudentId.values.any { fields ->
             fields.keys.any { it.startsWith("examResults.") }
+        }
+        val hasPromoWrite = updatesByStudentId.values.any { fields ->
+            fields.keys.any { it == "nextYearRollNumber" || it == "promotionStatus" }
+        }
+        val hasPortalWrite = updatesByStudentId.values.any { fields ->
+            fields.keys.any { it.startsWith("customValues.cf_govt_") || it.startsWith("sectorNotes.govt_portal_") }
+        }
+        if (hasMarksWrite && !moduleControls.examMarksBatchEntryEnabled) {
+            _feedbackMessage.value = "Exam Marks & Batch Entry is currently turned OFF by School Admin."
+            return
+        }
+        if (hasPromoWrite && (!isAdminState.value || !moduleControls.classPromotionBulkToolsEnabled)) {
+            _feedbackMessage.value = "Class Promotion & Bulk Tools are restricted to Admin when enabled."
+            return
+        }
+        if (hasPortalWrite && !moduleControls.govtPortalsEditEnabled) {
+            _feedbackMessage.value = "Govt. Portals Edit module is currently turned OFF by School Admin."
+            return
         }
         if (hasMarksWrite && !yearEval.isMarksEditable) {
             _feedbackMessage.value = "Archive Locked: ${_selectedYear.value} marks became read-only after Feb 28/29. Admin can temporarily unlock from Settings."
@@ -1112,6 +1177,10 @@ class SchoolViewModel(
 
     fun promoteEligibleStudentsToNextYear(targetYear: Int, isAutoRollover: Boolean = false) {
         if (!requireAdminWriteAccess()) return
+        if (!isAutoRollover && !moduleControlSettingsState.value.classPromotionBulkToolsEnabled) {
+            _feedbackMessage.value = "Class Promotion & Bulk Tools module is currently turned OFF."
+            return
+        }
         val currentList = (studentsState.value as? UiState.Success)?.data ?: emptyList()
         val customFields = (customFieldsState.value as? UiState.Success)?.data ?: emptyList()
         val subjects = (subjectsState.value as? UiState.Success)?.data ?: emptyList()
@@ -1359,7 +1428,7 @@ class SchoolViewModel(
         statuses: Map<String, String>,
         onSuccess: () -> Unit = {}
     ) {
-        if (!requireAdminWriteAccess()) return
+        if (!requireDataInputAccess()) return
         val year = _selectedYear.value
         val monthKey = dateKey.take(7)
         val actor = activeActorName()
@@ -1484,6 +1553,10 @@ class SchoolViewModel(
 
     fun updateStipendAttendanceThreshold(pct: Long) {
         if (!requireAdminWriteAccess()) return
+        if (!moduleControlSettingsState.value.govtPortalsEditEnabled) {
+            _feedbackMessage.value = "Govt. Portals Edit is currently turned OFF."
+            return
+        }
         viewModelScope.launch {
             _isSaving.value = true
             val res = repository.updateStipendThresholdPct(schoolId, pct)
@@ -1492,6 +1565,20 @@ class SchoolViewModel(
                 _feedbackMessage.value = "Stipend attendance threshold updated to ${pct.coerceIn(50L, 100L)}%."
             }.onFailure { err ->
                 _feedbackMessage.value = err.message ?: "Could not update stipend threshold."
+            }
+        }
+    }
+
+    fun updateModuleInputControls(settings: ModuleControlSettings) {
+        if (!requireAdminWriteAccess()) return
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.updateModuleInputControls(schoolId, settings)
+            _isSaving.value = false
+            res.onSuccess {
+                _feedbackMessage.value = "মডিউল ও শিক্ষক ইনপুট নিয়ন্ত্রণ সংরক্ষিত হয়েছে।"
+            }.onFailure { err ->
+                _feedbackMessage.value = err.message ?: "Could not save module & teacher input controls."
             }
         }
     }
@@ -1528,6 +1615,10 @@ class SchoolViewModel(
 
     fun upsertCustomGovtPortal(portal: CustomGovtPortal) {
         if (!requireAdminWriteAccess()) return
+        if (!moduleControlSettingsState.value.govtPortalsEditEnabled) {
+            _feedbackMessage.value = "Govt. Portals Edit is currently turned OFF."
+            return
+        }
         val cleanName = portal.name.trim().take(80)
         val cleanUrl = CustomGovtPortal.sanitizePortalUrl(portal.url).take(500)
         if (cleanName.isBlank() || cleanUrl.isBlank()) {
@@ -1567,6 +1658,10 @@ class SchoolViewModel(
 
     fun deleteCustomGovtPortal(portalId: String) {
         if (!requireAdminWriteAccess()) return
+        if (!moduleControlSettingsState.value.govtPortalsEditEnabled) {
+            _feedbackMessage.value = "Govt. Portals Edit is currently turned OFF."
+            return
+        }
         if (portalId.isBlank()) return
         val nextList = customGovtPortalsState.value.filterNot { it.id == portalId }
         _localCustomPortals.value = nextList
@@ -2577,7 +2672,7 @@ Update/build the complete bilingual (Bangla + English) companion school manageme
         filterClassLevel: String? = null,
         targetStudentIds: Set<String>? = null
     ) {
-        if (!requireAdminWriteAccess()) return
+        if (!requireDataInputAccess()) return
         val currentStudents = (studentsState.value as? UiState.Success)?.data.orEmpty()
         val scopedStudents = currentStudents.filter { stu ->
             if (stu.id.isBlank()) return@filter false

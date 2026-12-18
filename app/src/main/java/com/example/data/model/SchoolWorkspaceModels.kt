@@ -438,6 +438,24 @@ object PortalWorkspaceCodec {
 
 @Keep
 @IgnoreExtraProperties
+data class ModuleControlSettings(
+    val teacherDataInputEnabled: Boolean = false,
+    val examMarksBatchEntryEnabled: Boolean = true,
+    val govtPortalsEditEnabled: Boolean = true,
+    val offlineDocScannerEnabled: Boolean = true,
+    val classPromotionBulkToolsEnabled: Boolean = true
+) {
+    fun toUpdateMap(): Map<String, Any> = mapOf(
+        "teacherDataInputEnabled" to teacherDataInputEnabled,
+        "examMarksBatchEntryEnabled" to examMarksBatchEntryEnabled,
+        "govtPortalsEditEnabled" to govtPortalsEditEnabled,
+        "offlineDocScannerEnabled" to offlineDocScannerEnabled,
+        "classPromotionBulkToolsEnabled" to classPromotionBulkToolsEnabled
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
 data class SchoolWorkspace(
     @DocumentId val id: String = "",
     val schoolId: String = "",
@@ -467,9 +485,22 @@ data class SchoolWorkspace(
     val stipendAttendanceThresholdPct: Long = 80L,
     val customDropdownOptions: Map<String, List<String>> = emptyMap(),
     val customGovtPortals: List<CustomGovtPortal> = emptyList(),
+    val teacherDataInputEnabled: Boolean = false,
+    val examMarksBatchEntryEnabled: Boolean = true,
+    val govtPortalsEditEnabled: Boolean = true,
+    val offlineDocScannerEnabled: Boolean = true,
+    val classPromotionBulkToolsEnabled: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    fun moduleControlSettings(): ModuleControlSettings = ModuleControlSettings(
+        teacherDataInputEnabled = teacherDataInputEnabled,
+        examMarksBatchEntryEnabled = examMarksBatchEntryEnabled,
+        govtPortalsEditEnabled = govtPortalsEditEnabled,
+        offlineDocScannerEnabled = offlineDocScannerEnabled,
+        classPromotionBulkToolsEnabled = classPromotionBulkToolsEnabled
+    )
+
     fun isDeviceAdmin(deviceId: String): Boolean =
         adminDeviceId.isNotBlank() && adminDeviceId == deviceId
 
@@ -560,6 +591,11 @@ data class SchoolWorkspace(
             .filterKeys { it.isNotBlank() }
             .mapValues { (_, list) -> list.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(60) },
         "customGovtPortals" to customGovtPortals.take(40).map { it.toMap() },
+        "teacherDataInputEnabled" to teacherDataInputEnabled,
+        "examMarksBatchEntryEnabled" to examMarksBatchEntryEnabled,
+        "govtPortalsEditEnabled" to govtPortalsEditEnabled,
+        "offlineDocScannerEnabled" to offlineDocScannerEnabled,
+        "classPromotionBulkToolsEnabled" to classPromotionBulkToolsEnabled,
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
     )

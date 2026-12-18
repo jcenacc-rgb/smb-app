@@ -126,6 +126,10 @@ fun RegisterScreen(
     quickFilter: RegisterQuickFilter,
     fieldFilter: RegisterFieldFilter? = null,
     isAdmin: Boolean = true,
+    canEditProfiles: Boolean = isAdmin,
+    canEditMarks: Boolean = isAdmin,
+    isExamMarksModuleEnabled: Boolean = true,
+    canOpenPromotion: Boolean = isAdmin,
     isSaving: Boolean,
     isMarksArchiveLocked: Boolean = false,
     archiveLockMessage: String = "",
@@ -260,6 +264,8 @@ fun RegisterScreen(
                     Spacer(Modifier.width(4.dp))
                     Text(strings.subjectsAndExamsBtn.substringBefore(" "))
                 }
+            }
+            if (canOpenPromotion) {
                 FilledTonalButton(
                     onClick = onOpenPromotionManager,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
@@ -278,6 +284,9 @@ fun RegisterScreen(
                 teacherProfile = teacherProfile,
                 selectedYear = selectedYear,
                 isAdmin = isAdmin,
+                canEditProfiles = canEditProfiles,
+                canEditMarks = canEditMarks,
+                isExamMarksModuleEnabled = isExamMarksModuleEnabled,
                 isSaving = isSaving,
                 isMarksArchiveLocked = isMarksArchiveLocked,
                 archiveLockMessage = archiveLockMessage,
@@ -546,7 +555,7 @@ fun RegisterScreen(
                                             EmptyRegisterState(
                                                 academicYear = selectedYear,
                                                 hasActiveFilter = hasFilter,
-                                                isAdmin = isAdmin,
+                                                isAdmin = canEditProfiles,
                                                 onAddStudent = onAddStudent,
                                                 onClearFilters = {
                                                     onSearchQueryChange("")
@@ -689,7 +698,7 @@ fun RegisterScreen(
                                         EmptyRegisterState(
                                             academicYear = selectedYear,
                                             hasActiveFilter = hasFilter,
-                                            isAdmin = isAdmin,
+                                            isAdmin = canEditProfiles,
                                             onAddStudent = onAddStudent,
                                             onClearFilters = {
                                                 onSearchQueryChange("")

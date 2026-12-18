@@ -38,13 +38,15 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug
 
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Sreepur-School-App-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Delete Old Release Tag
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest-apk --yes || true
+          git push origin :refs/tags/latest-apk || true
 
-      - name: Publish Direct Download Release
+      - name: Publish Fresh Direct Download APK
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk

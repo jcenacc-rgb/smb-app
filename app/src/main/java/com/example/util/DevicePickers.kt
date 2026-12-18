@@ -2,6 +2,8 @@ package com.example.util
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -13,7 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
@@ -69,23 +71,33 @@ data class CameraOrGalleryActions(
     val launchGallery: () -> Unit
 )
 
+private object TakePictureWithUriPermissions : ActivityResultContracts.TakePicture() {
+    override fun createIntent(context: Context, input: Uri): Intent {
+        return super.createIntent(context, input).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            if (clipData == null) {
+                clipData = ClipData.newRawUri("capture_output", input)
+            }
+        }
+    }
+}
+
 /**
  * Provides both direct camera capture (with runtime CAMERA permission flow) and
  * zero-permission Photo Picker gallery selection, compressing either result to 3:4 passport Base64.
  */
 @Composable
 fun rememberCameraOrGalleryPhotoPicker(
-    compressor: (android.content.Context, Uri) -> String? = StudentPhotoHelper::compressUriToPassportBase64,
+    compressor: (Context, Uri) -> String? = StudentPhotoHelper::compressUriToPassportBase64,
+    createCameraUri: (Context) -> Uri = StudentPhotoHelper::createTempCameraPhotoUri,
     onCameraPhotoUriCaptured: ((Uri) -> Unit)? = null,
     onGalleryPhotoUriPicked: ((Uri) -> Unit)? = null,
     onPhotoBase64: (String) -> Unit
 ): CameraOrGalleryActions {
     val context = LocalContext.current
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val galleryLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
+    val handleGalleryUri: (Uri?) -> Unit = { uri ->
         if (uri != null) {
             if (onGalleryPhotoUriPicked != null) {
                 onGalleryPhotoUriPicked(uri)
@@ -100,10 +112,20 @@ fun rememberCameraOrGalleryPhotoPicker(
         }
     }
 
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = handleGalleryUri
+    )
+
+    val fallbackGetContentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+        onResult = handleGalleryUri
+    )
+
     val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
+        contract = TakePictureWithUriPermissions
     ) { success ->
-        val uri = pendingCameraUri
+        val uri = pendingCameraUriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
         if (success && uri != null) {
             if (onCameraPhotoUriCaptured != null) {
                 onCameraPhotoUriCaptured(uri)
@@ -120,8 +142,8 @@ fun rememberCameraOrGalleryPhotoPicker(
 
     val startCameraCapture: () -> Unit = {
         try {
-            val uri = StudentPhotoHelper.createTempCameraPhotoUri(context)
-            pendingCameraUri = uri
+            val uri = createCameraUri(context)
+            pendingCameraUriString = uri.toString()
             cameraLauncher.launch(uri)
         } catch (_: Exception) {
             Toast.makeText(context, "Unable to open camera on this device.", Toast.LENGTH_SHORT).show()
@@ -155,9 +177,17 @@ fun rememberCameraOrGalleryPhotoPicker(
             }
         },
         launchGallery = {
-            galleryLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-            )
+            try {
+                galleryLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            } catch (_: Exception) {
+                try {
+                    fallbackGetContentLauncher.launch("image/*")
+                } catch (_: Exception) {
+                    Toast.makeText(context, "Unable to open gallery on this device.", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     )
 }

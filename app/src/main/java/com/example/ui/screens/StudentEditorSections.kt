@@ -90,6 +90,8 @@ fun FixedCoreSectionFields(
     customFields: List<CustomFieldDef> = emptyList(),
     customDropdownOptions: Map<String, List<String>> = emptyMap(),
     isAdmin: Boolean = true,
+    canEditProfile: Boolean = isAdmin,
+    offlineScannerEnabled: Boolean = true,
     onAddCustomDropdownOption: (fieldId: String, label: String, newOption: String) -> Unit = { _, _, _ -> },
     pendingPhotoBase64: String? = null,
     pendingPhotoDeleted: Boolean = false,
@@ -241,6 +243,7 @@ fun FixedCoreSectionFields(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilledTonalButton(
                             onClick = { photoPickerActions.launchCamera() },
+                            enabled = canEditProfile,
                             modifier = Modifier
                                 .height(48.dp)
                                 .testTag("editor_camera_photo_button")
@@ -251,6 +254,7 @@ fun FixedCoreSectionFields(
                         }
                         OutlinedButton(
                             onClick = { photoPickerActions.launchGallery() },
+                            enabled = canEditProfile,
                             modifier = Modifier
                                 .height(48.dp)
                                 .testTag("editor_pick_photo_button")
@@ -259,7 +263,7 @@ fun FixedCoreSectionFields(
                             Spacer(Modifier.width(4.dp))
                             Text("Gallery", style = MaterialTheme.typography.labelSmall)
                         }
-                        if (photoBitmap != null) {
+                        if (photoBitmap != null && canEditProfile) {
                             IconButton(
                                 onClick = {
                                     if (schoolId.isNotBlank()) {
@@ -277,7 +281,7 @@ fun FixedCoreSectionFields(
             }
         }
 
-        if (isAdmin) {
+        if (canEditProfile && offlineScannerEnabled) {
             val isBnScan = LocalAppLanguage.current == AppLanguage.BN
             FilledTonalButton(
                 onClick = { showDocumentScanner = true },
@@ -289,7 +293,7 @@ fun FixedCoreSectionFields(
                 Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (isBnScan) "📷 কাগজ স্ক্যান করুন (Scan BRN / NID)" else "📷 Scan BRN / NID / Mobile (Offline OCR)",
+                    text = if (isBnScan) "📷 কাগজ স্ক্যান করে তথ্য বসান" else "📷 Scan Document to Fill Info (BRN / NID)",
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
                 )
@@ -822,6 +826,7 @@ fun SubjectsSectionFields(
     student: StudentRecord,
     subjects: List<SubjectDefinition>,
     expandAllDetails: Boolean,
+    isAdmin: Boolean = true,
     onChange: (StudentRecord) -> Unit,
     onRequestAddSubject: () -> Unit,
     onRequestEditSubject: (SubjectDefinition) -> Unit,
@@ -847,13 +852,15 @@ fun SubjectsSectionFields(
                 onClick = { showAllSubjects = !showAllSubjects },
                 label = { Text(if (showAllSubjects) "Showing All (${subjects.size})" else "For ${student.classLevel} (${visibleSubjects.size})") }
             )
-            Button(
-                onClick = onRequestAddSubject,
-                modifier = Modifier.testTag("editor_add_subject_button")
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Add Subject")
+            if (isAdmin) {
+                Button(
+                    onClick = onRequestAddSubject,
+                    modifier = Modifier.testTag("editor_add_subject_button")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Add Subject")
+                }
             }
         }
 
@@ -902,12 +909,14 @@ fun SubjectsSectionFields(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Row {
-                                IconButton(onClick = { onRequestEditSubject(subject) }) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit ${subject.name}", modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(onClick = { onRequestDeleteSubject(subject) }) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete ${subject.name}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                            if (isAdmin) {
+                                Row {
+                                    IconButton(onClick = { onRequestEditSubject(subject) }) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = "Edit ${subject.name}", modifier = Modifier.size(18.dp))
+                                    }
+                                    IconButton(onClick = { onRequestDeleteSubject(subject) }) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Delete ${subject.name}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                    }
                                 }
                             }
                         }
@@ -965,36 +974,40 @@ fun SubjectsSectionFields(
                                             keyboardType = if (field.fieldType == CustomFieldTypes.NUMBER) KeyboardType.Decimal else KeyboardType.Text
                                         )
                                     }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.End
-                                    ) {
-                                        IconButton(
-                                            onClick = { onRequestEditSubjectField(subject, field) },
-                                            modifier = Modifier.size(32.dp)
+                                    if (isAdmin) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End
                                         ) {
-                                            Icon(Icons.Rounded.Edit, contentDescription = "Rename ${field.label}", modifier = Modifier.size(15.dp))
-                                        }
-                                        IconButton(
-                                            onClick = { onRequestDeleteSubjectField(subject, field.fieldId) },
-                                            modifier = Modifier.size(32.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.Delete, contentDescription = "Remove ${field.label}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(15.dp))
+                                            IconButton(
+                                                onClick = { onRequestEditSubjectField(subject, field) },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.Edit, contentDescription = "Rename ${field.label}", modifier = Modifier.size(15.dp))
+                                            }
+                                            IconButton(
+                                                onClick = { onRequestDeleteSubjectField(subject, field.fieldId) },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.Delete, contentDescription = "Remove ${field.label}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(15.dp))
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
 
-                        OutlinedButton(
-                            onClick = { onRequestAddSubjectField(subject) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("editor_add_field_${subject.id}")
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Add Field to ${subject.name}")
+                        if (isAdmin) {
+                            OutlinedButton(
+                                onClick = { onRequestAddSubjectField(subject) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("editor_add_field_${subject.id}")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Add Field to ${subject.name}")
+                            }
                         }
                     }
                 }
@@ -1019,15 +1032,17 @@ fun FlexibleCategorySectionFields(
     val grouped = remember(customFields) { customFields.groupBy { it.category } }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Button(
-            onClick = onRequestAddCustomField,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("editor_add_custom_field_button")
-        ) {
-            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Create Flexible Field in Any Category")
+        if (isAdmin) {
+            Button(
+                onClick = onRequestAddCustomField,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("editor_add_custom_field_button")
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Create Flexible Field in Any Category")
+            }
         }
 
         if (customFields.isEmpty()) {
@@ -1107,21 +1122,23 @@ fun FlexibleCategorySectionFields(
                                 keyboardType = if (cf.fieldType == CustomFieldTypes.NUMBER) KeyboardType.Decimal else KeyboardType.Text
                             )
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            IconButton(
-                                onClick = { onRequestEditCustomField(cf) },
-                                modifier = Modifier.size(32.dp)
+                        if (isAdmin) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
                             ) {
-                                Icon(Icons.Rounded.Edit, contentDescription = "Edit ${cf.label}", modifier = Modifier.size(15.dp))
-                            }
-                            IconButton(
-                                onClick = { onRequestDeleteCustomField(cf) },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(Icons.Rounded.Delete, contentDescription = "Delete ${cf.label}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(15.dp))
+                                IconButton(
+                                    onClick = { onRequestEditCustomField(cf) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit ${cf.label}", modifier = Modifier.size(15.dp))
+                                }
+                                IconButton(
+                                    onClick = { onRequestDeleteCustomField(cf) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete ${cf.label}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(15.dp))
+                                }
                             }
                         }
                     }

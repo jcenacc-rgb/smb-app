@@ -128,6 +128,7 @@ fun StudentMarksheetScreen(
     schoolSubjects: List<SubjectDefinition>,
     teacherProfile: TeacherProfile? = null,
     isAdmin: Boolean,
+    canEditMarks: Boolean = isAdmin,
     isSaving: Boolean,
     initialEditMode: Boolean = false,
     isMarksArchiveLocked: Boolean = false,
@@ -152,9 +153,9 @@ fun StudentMarksheetScreen(
     var activeExamIdx by remember { mutableIntStateOf(0) }
     val activeExam = normalizedExams[activeExamIdx.coerceIn(0, 2)]
 
-    var isEditingMarks by remember(student.id) { mutableStateOf(initialEditMode && isAdmin && !isMarksArchiveLocked) }
-    LaunchedEffect(isMarksArchiveLocked, isAdmin) {
-        if ((isMarksArchiveLocked || !isAdmin) && isEditingMarks) {
+    var isEditingMarks by remember(student.id) { mutableStateOf(initialEditMode && canEditMarks && !isMarksArchiveLocked) }
+    LaunchedEffect(isMarksArchiveLocked, canEditMarks) {
+        if ((isMarksArchiveLocked || !canEditMarks) && isEditingMarks) {
             isEditingMarks = false
         }
     }
@@ -354,7 +355,7 @@ fun StudentMarksheetScreen(
                             Icon(Icons.Rounded.ChevronRight, contentDescription = "Next student")
                         }
                     }
-                    if (isAdmin && applicableSpecs.isNotEmpty() && !isMarksArchiveLocked) {
+                    if (canEditMarks && applicableSpecs.isNotEmpty() && !isMarksArchiveLocked) {
                         IconButton(
                             onClick = { showImportDialog = true },
                             modifier = Modifier.testTag("marksheet_import_marks_button")
@@ -448,7 +449,7 @@ fun StudentMarksheetScreen(
                             ) {
                                 Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (isAdmin) strings.saveButton else strings.submitClassSubjectMarks)
+                                Text(if (canEditMarks) strings.saveButton else strings.submitClassSubjectMarks)
                             }
                         }
                     }
@@ -784,7 +785,7 @@ fun StudentMarksheetScreen(
                             },
                             modifier = Modifier.testTag("marksheet_full_3term_toggle")
                         )
-                        if (isAdmin) {
+                        if (canEditMarks) {
                             Button(
                                 onClick = { if (!isMarksArchiveLocked) isEditingMarks = true },
                                 enabled = !isMarksArchiveLocked,

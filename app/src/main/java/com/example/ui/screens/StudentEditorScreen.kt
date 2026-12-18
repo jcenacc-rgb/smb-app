@@ -106,6 +106,8 @@ fun StudentEditorScreen(
     onDeleteStudentPhoto: (StudentRecord, onDone: () -> Unit) -> Unit = { _, done -> done() },
     customDropdownOptions: Map<String, List<String>> = emptyMap(),
     isAdmin: Boolean = true,
+    canEditProfile: Boolean = isAdmin,
+    offlineScannerEnabled: Boolean = true,
     onAddCustomDropdownOption: (fieldId: String, label: String, newOption: String) -> Unit = { _, _, _ -> },
     onBack: () -> Unit
 ) {
@@ -224,15 +226,17 @@ fun StudentEditorScreen(
                         ) {
                             Icon(Icons.Rounded.ChevronRight, contentDescription = "Next student")
                         }
-                        IconButton(
-                            onClick = { showDeleteConfirm = true },
-                            modifier = Modifier.testTag("editor_delete_button")
-                        ) {
-                            Icon(
-                                Icons.Rounded.Delete,
-                                contentDescription = "Delete student",
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                        if (isAdmin) {
+                            IconButton(
+                                onClick = { showDeleteConfirm = true },
+                                modifier = Modifier.testTag("editor_delete_button")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Delete,
+                                    contentDescription = "Delete student",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 },
@@ -356,7 +360,7 @@ fun StudentEditorScreen(
                                 }
                             }
                         },
-                        enabled = !isSaving,
+                        enabled = !isSaving && canEditProfile,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
@@ -497,6 +501,8 @@ fun StudentEditorScreen(
                         customFields = customFields,
                         customDropdownOptions = customDropdownOptions,
                         isAdmin = isAdmin,
+                        canEditProfile = canEditProfile,
+                        offlineScannerEnabled = offlineScannerEnabled,
                         onAddCustomDropdownOption = onAddCustomDropdownOption,
                         pendingPhotoBase64 = pendingPhotoBase64,
                         pendingPhotoDeleted = pendingPhotoDeleted,
@@ -517,9 +523,10 @@ fun StudentEditorScreen(
                         student = draft,
                         subjects = subjects,
                         expandAllDetails = expandAllDetails,
+                        isAdmin = isAdmin,
                         onChange = { draft = it },
-                        onRequestAddSubject = { showSubjectDialog = true },
-                        onRequestEditSubject = { editingSubject = it },
+                        onRequestAddSubject = { if (isAdmin) showSubjectDialog = true },
+                        onRequestEditSubject = { if (isAdmin) editingSubject = it },
                         onRequestDeleteSubject = { sub ->
                             val covered = sub.coveredClasses()
                             val affectedStudents = allStudents.count { stu ->

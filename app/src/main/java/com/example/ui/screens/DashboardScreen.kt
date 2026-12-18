@@ -126,6 +126,10 @@ fun DashboardScreen(
     schoolId: String,
     teacherName: String,
     isAdmin: Boolean,
+    canAddStudent: Boolean = isAdmin,
+    canOpenExamMarks: Boolean = true,
+    canOpenGovtPortal: Boolean = isAdmin,
+    canOpenPromotion: Boolean = isAdmin,
     summary: DashboardSummary,
     schoolWorkspace: SchoolWorkspace?,
     selectedYear: Int,
@@ -655,7 +659,7 @@ fun DashboardScreen(
 
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (isAdmin) {
+                    if (canAddStudent) {
                         Button(
                             onClick = onAddStudent,
                             modifier = Modifier
@@ -703,14 +707,16 @@ fun DashboardScreen(
                                         onOpenAttendanceSheet()
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = { Text(strings.dashboardQuickExamMarks) },
-                                    leadingIcon = { Icon(Icons.Rounded.Grade, contentDescription = null) },
-                                    onClick = {
-                                        showQuickActionsMenu = false
-                                        onOpenExamMarksSheet()
-                                    }
-                                )
+                                if (canOpenExamMarks) {
+                                    DropdownMenuItem(
+                                        text = { Text(strings.dashboardQuickExamMarks) },
+                                        leadingIcon = { Icon(Icons.Rounded.Grade, contentDescription = null) },
+                                        onClick = {
+                                            showQuickActionsMenu = false
+                                            onOpenExamMarksSheet()
+                                        }
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text(strings.dashboardQuickClassResults) },
                                     leadingIcon = { Icon(Icons.Rounded.EmojiEvents, contentDescription = null) },
@@ -736,6 +742,8 @@ fun DashboardScreen(
                                             onOpenFieldManager()
                                         }
                                     )
+                                }
+                                if (canOpenPromotion) {
                                     DropdownMenuItem(
                                         text = { Text(strings.menuPromotionRolls) },
                                         leadingIcon = { Icon(Icons.Rounded.SwapVert, contentDescription = null) },
@@ -744,6 +752,8 @@ fun DashboardScreen(
                                             onOpenPromotionManager()
                                         }
                                     )
+                                }
+                                if (canOpenGovtPortal) {
                                     DropdownMenuItem(
                                         text = { Text(strings.menuGovtPortal) },
                                         leadingIcon = { Icon(Icons.Rounded.Public, contentDescription = null) },

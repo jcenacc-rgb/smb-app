@@ -189,6 +189,7 @@ fun GovtPortalScreen(
     attendanceLogs: List<AttendanceLog> = emptyList(),
     examConfigs: List<ExamTermConfig> = ExamDefaults.defaultThreeExams(),
     isAdmin: Boolean = false,
+    canEditPortals: Boolean = isAdmin,
     customDropdownOptions: Map<String, List<String>> = emptyMap(),
     customGovtPortals: List<CustomGovtPortal> = emptyList(),
     onUpsertCustomPortal: (CustomGovtPortal) -> Unit = {},
@@ -488,7 +489,29 @@ fun GovtPortalScreen(
                     contentPadding = PaddingValues(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (isAdmin) {
+                    if (!canEditPortals) {
+                        item(key = "govt_portals_readonly_banner") {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("govt_portals_readonly_banner")
+                            ) {
+                                Text(
+                                    text = if (isBangla) {
+                                        "সরকারি পোর্টাল এডিট বর্তমানে শুধু পঠনযোগ্য (Read-Only) — তালিকা, এক্সপোর্ট ও ব্রাউজার ব্যবহার করা যাবে।"
+                                    } else {
+                                        "Govt. Portals Edit is locked (Read-Only). Lists, Excel/CSV exports & browser remain available."
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (isAdmin && canEditPortals) {
                         item(key = "custom_portals_admin_card") {
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -534,7 +557,7 @@ fun GovtPortalScreen(
                         }
                     }
 
-                    if (isAdmin && missingPresetFields.isNotEmpty()) {
+                    if (isAdmin && canEditPortals && missingPresetFields.isNotEmpty()) {
                         item {
                             Card(
                                 colors = CardDefaults.cardColors(
@@ -762,7 +785,7 @@ fun GovtPortalScreen(
                                             Spacer(Modifier.width(4.dp))
                                             Text(if (isBangla) "টেবিল কপি" else "Copy Table", maxLines = 1)
                                         }
-                                        if (isAdmin) {
+                                        if (canEditPortals) {
                                             FilledTonalButton(
                                                 onClick = {
                                                     scholarshipResultImportLauncher.launch(
@@ -822,7 +845,7 @@ fun GovtPortalScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    if (isAdmin) {
+                                    if (isAdmin && canEditPortals) {
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             listOf(80L, 85L).forEach { pctOption ->
                                                 FilterChip(
@@ -860,7 +883,7 @@ fun GovtPortalScreen(
                             scholarshipEvaluation = schEval,
                             selectedYear = selectedYear,
                             isBangla = isBangla,
-                            isAdmin = isAdmin,
+                            isAdmin = canEditPortals,
                             isSaving = isSaving,
                             onQuickFill = { editingStudentForPortal = item.student },
                             onToggleSubmitted = {
@@ -918,7 +941,7 @@ fun GovtPortalScreen(
                     workspace = workspace,
                     customFields = customFields,
                     customGovtPortals = customGovtPortals,
-                    isAdmin = isAdmin,
+                    isAdmin = isAdmin && canEditPortals,
                     requestedUrl = requestedPortalUrl,
                     requestedUrlNonce = requestedPortalNonce,
                     examConfigs = examConfigs,
@@ -1108,7 +1131,7 @@ fun GovtPortalScreen(
     if (showCustomPortalManager) {
         CustomWebsiteManagerDialog(
             portals = customGovtPortals,
-            isAdmin = isAdmin,
+            isAdmin = isAdmin && canEditPortals,
             isBangla = isBangla,
             onSavePortal = onUpsertCustomPortal,
             onDeletePortal = onDeleteCustomPortal,
