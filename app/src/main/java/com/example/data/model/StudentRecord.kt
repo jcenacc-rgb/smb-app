@@ -24,6 +24,16 @@ object ClassLevels {
         else -> classLevel.replace("Class ", "C-")
     }
 
+    fun localized(classLevel: String, isBangla: Boolean): String = if (!isBangla) classLevel else when (classLevel) {
+        "Pre-Primary" -> "প্রাক-প্রাথমিক"
+        "Class 1" -> "১ম শ্রেণি"
+        "Class 2" -> "২য় শ্রেণি"
+        "Class 3" -> "৩য় শ্রেণি"
+        "Class 4" -> "৪র্থ শ্রেণি"
+        "Class 5" -> "৫ম শ্রেণি"
+        else -> classLevel
+    }
+
     fun sortOrder(classLevel: String): Int = ALL.indexOf(classLevel).let { if (it == -1) 99 else it }
 }
 

@@ -1,7 +1,6 @@
 package com.example.data.model
 
 import androidx.compose.runtime.Immutable
-import com.example.export.ExcelBackupManager
 import kotlin.math.roundToInt
 import org.json.JSONObject
 
@@ -1111,35 +1110,7 @@ object GovtPortalHelper {
         return sb.toString().toByteArray(Charsets.UTF_8)
     }
 
-    fun buildPortalXlsxBytes(
-        students: List<StudentRecord>,
-        portal: GovtPortalType,
-        year: Int,
-        workspace: SchoolWorkspace?,
-        existingCustomFields: List<CustomFieldDef>,
-        examConfigs: List<ExamTermConfig> = ExamDefaults.defaultThreeExams(),
-        attendanceLogs: List<AttendanceLog> = emptyList(),
-        minExamPct: Int = 70,
-        minAttendancePct: Int = 75
-    ): ByteArray {
-        val rows = buildPortalTableRows(
-            students = students,
-            portal = portal,
-            year = year,
-            workspace = workspace,
-            existingCustomFields = existingCustomFields,
-            examConfigs = examConfigs,
-            attendanceLogs = attendanceLogs,
-            minExamPct = minExamPct,
-            minAttendancePct = minAttendancePct
-        )
-        val sheetName = when (portal) {
-            GovtPortalType.STIPEND -> "Stipend_$year"
-            GovtPortalType.CUB_SCOUT -> "CubScout_$year"
-            GovtPortalType.PRIMARY_SCHOLARSHIP -> "Scholarship_$year"
-        }
-        return ExcelBackupManager.buildSingleSheetXlsxBytes(sheetName, rows)
-    }
+    /* XLSX builder removed in Guardian read-only companion app */
 
     fun buildScholarshipClipboardTable(
         students: List<StudentRecord>,
