@@ -4,15 +4,23 @@ import com.example.data.model.AttendanceLog
 import com.example.data.model.AuditLogEntry
 import com.example.data.model.CustomFieldDef
 import com.example.data.model.CustomFieldTypes
+import com.example.data.model.DailyDiaryRecord
+import com.example.data.model.DailyDiaryScopes
 import com.example.data.model.DayRoutine
 import com.example.data.model.DpeHolidayEntry
 import com.example.data.model.ExamDefaults
+import com.example.data.model.ExamResultCalculator
 import com.example.data.model.ExamTermConfig
 import com.example.data.model.GradeScopes
+import com.example.data.model.GuidanceSources
 import com.example.data.model.GuardianAccountMember
 import com.example.data.model.LessonPlanRecord
 import com.example.data.model.LessonPlanStage
+import com.example.data.model.ManagedSchoolRegistryEntry
 import com.example.data.model.MarksheetSubjectSpec
+import com.example.data.model.MasterRequestStatuses
+import com.example.data.model.MasterRequestTypes
+import com.example.data.model.MasterSchoolRequestRecord
 import com.example.data.model.NotificationCategories
 import com.example.data.model.NotificationRecipientRoles
 import com.example.data.model.ParentNotice
@@ -20,8 +28,10 @@ import com.example.data.model.PendingChangeRequest
 import com.example.data.model.RecentChatEntry
 import com.example.data.model.RoutinePeriodSlot
 import com.example.data.model.SchoolChatMessage
+import com.example.data.model.SchoolDefaults
 import com.example.data.model.SchoolLifePhotoRecord
 import com.example.data.model.SchoolRoutineDoc
+import com.example.data.model.SchoolStatusValues
 import com.example.data.model.SchoolTeacherMember
 import com.example.data.model.SchoolWorkspace
 import com.example.data.model.SmartNotificationItem
@@ -162,6 +172,9 @@ object FirestoreSafeParser {
             deletedAtMs = anyToLong(d["deletedAtMs"], 0L),
             deletedBy = anyToCleanString(d["deletedBy"]),
             sectorNotes = anyToStringMap(d["sectorNotes"]),
+            guidanceText = anyToCleanString(d["guidanceText"]).trim().take(2500),
+            guidanceSource = GuidanceSources.normalize(anyToCleanString(d["guidanceSource"])),
+            guidanceUpdatedAtMs = anyToLong(d["guidanceUpdatedAtMs"], 0L),
             createdAt = doc.safeTimestamp("createdAt"),
             updatedAt = doc.safeTimestamp("updatedAt")
         )
@@ -202,6 +215,10 @@ object FirestoreSafeParser {
             if (topLevelComment.isNotBlank()) {
                 resolved = resolved.withOverviewComment(topLevelComment)
             }
+        }
+        val normGuidanceSrc = GuidanceSources.normalize(resolved.guidanceSource)
+        if (resolved.guidanceSource != normGuidanceSrc) {
+            resolved = resolved.copy(guidanceSource = normGuidanceSrc)
         }
         return resolved
     }
@@ -250,12 +267,14 @@ object FirestoreSafeParser {
                     ?.filter { it.isNotBlank() && it != resolvedId }
                     ?.distinct()
                     .orEmpty()
+                val parsedFull = anyToLong(sm["fullMarks"], 100L).coerceIn(1L, 1000L)
+                val parsedPass = anyToLong(sm["passMarks"], ExamResultCalculator.bangladeshPassMarks(parsedFull))
                 MarksheetSubjectSpec(
                     subjectId = resolvedId,
                     subjectName = resolvedName,
                     classScope = anyToCleanString(sm["classScope"]).ifBlank { GradeScopes.ALL_CLASSES },
-                    fullMarks = anyToLong(sm["fullMarks"], 100L),
-                    passMarks = anyToLong(sm["passMarks"], 33L),
+                    fullMarks = parsedFull,
+                    passMarks = if (parsedFull == 50L && (parsedPass <= 0L || parsedPass == 33L)) 17L else parsedPass,
                     highestMarkOverride = anyToLong(sm["highestMarkOverride"], 0L),
                     aliasSubjectIds = aliases,
                     subjectCode = anyToCleanString(sm["subjectCode"])
@@ -281,12 +300,19 @@ object FirestoreSafeParser {
             )
         }.orEmpty()
 
+        val canonicalWsId = com.example.data.model.normalizeSchoolId(anyToCleanString(d["schoolId"]).ifBlank { doc.id })
+        val rawWsEmis = anyToCleanString(d["emisCode"])
+        val safeWsEmis = if (!SchoolDefaults.isMasterSchool(canonicalWsId) && SchoolDefaults.isReservedMasterEmis(rawWsEmis)) {
+            ""
+        } else {
+            rawWsEmis
+        }
         return SchoolWorkspace(
             id = doc.id,
-            schoolId = anyToCleanString(d["schoolId"]).ifBlank { doc.id },
-            displaySchoolCode = anyToCleanString(d["displaySchoolCode"]),
+            schoolId = canonicalWsId.ifBlank { doc.id },
+            displaySchoolCode = canonicalWsId.ifBlank { doc.id },
             schoolName = anyToCleanString(d["schoolName"]),
-            emisCode = anyToCleanString(d["emisCode"]),
+            emisCode = safeWsEmis,
             upazilaDistrict = anyToCleanString(d["upazilaDistrict"]),
             defaultAcademicYear = anyToLong(d["defaultAcademicYear"], 2026L),
             lastAutoRolloverYear = anyToLong(d["lastAutoRolloverYear"], 0L),
@@ -334,6 +360,11 @@ object FirestoreSafeParser {
             govtPortalsEditEnabled = anyToBool(d["govtPortalsEditEnabled"], true),
             offlineDocScannerEnabled = anyToBool(d["offlineDocScannerEnabled"], true),
             classPromotionBulkToolsEnabled = anyToBool(d["classPromotionBulkToolsEnabled"], true),
+            schoolStatus = if (SchoolDefaults.isMasterSchool(anyToCleanString(d["schoolId"]).ifBlank { doc.id })) {
+                SchoolStatusValues.ACTIVE
+            } else {
+                SchoolStatusValues.normalize(anyToCleanString(d["schoolStatus"]))
+            },
             createdAt = doc.safeTimestamp("createdAt"),
             updatedAt = doc.safeTimestamp("updatedAt")
         )
@@ -773,6 +804,112 @@ object FirestoreSafeParser {
             imageUrl = imageUrl,
             uploadedByName = anyToCleanString(d["uploadedByName"]),
             createdAtMs = anyToLong(d["createdAtMs"], doc.safeTimestamp("createdAt")?.seconds?.times(1000L) ?: 0L)
+        )
+    }
+
+    fun parseMasterSchoolRequest(doc: DocumentSnapshot): MasterSchoolRequestRecord? {
+        if (!doc.exists()) return null
+        val d = doc.safeData()
+        val schoolId = anyToCleanString(d["schoolId"])
+        if (schoolId.isBlank()) return null
+        val pinTs = doc.safeTimestamp("pinIssuedAt")
+        val reqTs = doc.safeTimestamp("requestedAt")
+        val updTs = doc.safeTimestamp("updatedAt")
+        return MasterSchoolRequestRecord(
+            requestId = anyToCleanString(d["requestId"]).ifBlank { doc.id },
+            requestType = MasterRequestTypes.normalize(anyToCleanString(d["requestType"])),
+            schoolId = schoolId,
+            schoolName = anyToCleanString(d["schoolName"]),
+            emisCode = anyToCleanString(d["emisCode"]),
+            upazilaDistrict = anyToCleanString(d["upazilaDistrict"]),
+            adminName = anyToCleanString(d["adminName"]),
+            adminPhone = anyToCleanString(d["adminPhone"]),
+            normalizedDigits = anyToCleanString(d["normalizedDigits"]),
+            status = MasterRequestStatuses.normalize(anyToCleanString(d["status"])),
+            oneTimePinHash = anyToCleanString(d["oneTimePinHash"]),
+            oneTimePinUsed = anyToBool(d["oneTimePinUsed"], false),
+            pinIssuedAt = pinTs,
+            pinIssuedAtMs = pinTs?.toDate()?.time ?: anyToLong(d["pinIssuedAtMs"], 0L),
+            pinExpiresAtMs = anyToLong(d["pinExpiresAtMs"], 0L),
+            issuedByName = anyToCleanString(d["issuedByName"]),
+            requestedAt = reqTs,
+            lastRequestedAtMs = anyToLong(d["lastRequestedAtMs"], reqTs?.toDate()?.time ?: 0L),
+            resetCount24h = anyToLong(d["resetCount24h"], 0L).toInt(),
+            windowStartMs = anyToLong(d["windowStartMs"], 0L),
+            appVersion = anyToCleanString(d["appVersion"]),
+            updatedAtMs = updTs?.toDate()?.time ?: anyToLong(d["updatedAtMs"], 0L)
+        )
+    }
+
+    fun parseManagedSchoolRegistry(doc: DocumentSnapshot): ManagedSchoolRegistryEntry? {
+        if (!doc.exists()) return null
+        val d = doc.safeData()
+        val sId = anyToCleanString(d["schoolId"]).ifBlank { doc.id }
+        if (sId.isBlank()) return null
+        val isMaster = anyToBool(d["isMasterSchool"], SchoolDefaults.isMasterSchool(sId)) ||
+            SchoolDefaults.isMasterSchool(sId)
+        val rawRegEmis = anyToCleanString(d["emisCode"])
+        val safeRegEmis = if (!isMaster && SchoolDefaults.isReservedMasterEmis(rawRegEmis)) "" else rawRegEmis
+        return ManagedSchoolRegistryEntry(
+            schoolId = sId,
+            displaySchoolCode = sId,
+            schoolName = anyToCleanString(d["schoolName"]).ifBlank { sId },
+            emisCode = safeRegEmis,
+            upazilaDistrict = anyToCleanString(d["upazilaDistrict"]),
+            adminName = anyToCleanString(d["adminName"]),
+            adminPhone = anyToCleanString(d["adminPhone"]),
+            schoolStatus = if (isMaster) SchoolStatusValues.ACTIVE else SchoolStatusValues.normalize(anyToCleanString(d["schoolStatus"])),
+            isMasterSchool = isMaster,
+            archivedAtMs = if (isMaster) 0L else anyToLong(d["archivedAtMs"], 0L),
+            statusUpdatedBy = anyToCleanString(d["statusUpdatedBy"]),
+            appVersion = anyToCleanString(d["appVersion"]),
+            updatedAtMs = doc.safeTimestamp("updatedAt")?.toDate()?.time ?: 0L
+        )
+    }
+
+    fun parseDailyDiaryRecord(doc: DocumentSnapshot): DailyDiaryRecord? {
+        if (!doc.exists()) return null
+        val d = doc.safeData()
+        val title = anyToCleanString(d["title"]).trim()
+        val body = anyToCleanString(d["body"]).trim()
+        if (title.isBlank() && body.isBlank()) return null
+        val scope = DailyDiaryScopes.normalize(anyToCleanString(d["scope"]))
+        val targets = (d["targetStudentIds"] as? List<*>)
+            ?.mapNotNull { anyToCleanString(it).trim().takeIf(String::isNotBlank) }
+            ?.distinct()
+            .orEmpty()
+        val seenRaw = d["seenByStudentIds"] as? Map<*, *>
+        val seenMap = LinkedHashMap<String, Long>()
+        seenRaw?.forEach { (k, v) ->
+            val key = k?.toString()?.trim().orEmpty()
+            val ts = anyToLong(v, 0L)
+            if (key.isNotEmpty() && ts > 0L) {
+                seenMap[key] = ts
+            }
+        }
+        val createdFallback = doc.safeTimestamp("createdAt")?.toDate()?.time ?: 0L
+        val updatedFallback = doc.safeTimestamp("updatedAt")?.toDate()?.time ?: 0L
+        return DailyDiaryRecord(
+            id = doc.id,
+            schoolId = anyToCleanString(d["schoolId"]).trim(),
+            scope = scope,
+            academicYear = anyToLong(d["academicYear"], 2026L),
+            className = anyToCleanString(d["className"]).trim(),
+            section = anyToCleanString(d["section"]).trim(),
+            subject = anyToCleanString(d["subject"]).trim(),
+            date = anyToCleanString(d["date"]).trim(),
+            title = title,
+            body = body,
+            targetStudentIds = if (scope == DailyDiaryScopes.STUDENT) targets else emptyList(),
+            postedBy = anyToCleanString(d["postedBy"]).trim(),
+            postedByUid = anyToCleanString(d["postedByUid"]).trim(),
+            postedByRole = com.example.data.model.DailyDiaryRoles.normalize(anyToCleanString(d["postedByRole"])),
+            postedByPhone = anyToCleanString(d["postedByPhone"]).trim(),
+            postedByDeviceId = anyToCleanString(d["postedByDeviceId"]).trim(),
+            seenByStudentIds = seenMap,
+            appVersion = anyToCleanString(d["appVersion"]).trim(),
+            createdAtMs = anyToLong(d["createdAtMs"], createdFallback),
+            updatedAtMs = anyToLong(d["updatedAtMs"], updatedFallback)
         )
     }
 }

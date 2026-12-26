@@ -8,22 +8,87 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.random.Random
 
 fun normalizeSchoolId(raw: String): String = raw.trim().uppercase()
     .replace(Regex("[^A-Z0-9_\\-]+"), "-")
     .trim('-', '_')
     .take(32)
 
-fun generateUniqueSchoolNumber(): String =
-    Random.nextInt(100000, 999999).toString()
-
 object SchoolDefaults {
     const val SCHOOL_CODE = "139783"
     const val EMIS_CODE = "91411 070 804"
+    const val MASTER_EMIS_DIGITS = "91411070804"
+    const val LEGACY_DUMMY_SCHOOL_ID = "100000"
     const val SCHOOL_NAME_EN = "Sreepur Masjid Bari GPS"
     const val SCHOOL_NAME_BN = "শ্রীপুর মসজিদ বাড়ি সরকারি প্রাথমিক বিদ্যালয়"
     const val DRIVE_PHOTO_OWNER_EMAIL = "jcenacc@gmail.com"
+
+    fun isMasterSchool(rawSchoolId: String?): Boolean =
+        normalizeSchoolId(rawSchoolId.orEmpty()) == SCHOOL_CODE
+
+    fun isLegacyDummySchoolId(rawSchoolId: String?): Boolean =
+        normalizeSchoolId(rawSchoolId.orEmpty()) == LEGACY_DUMMY_SCHOOL_ID
+
+    fun normalizeEmisDigits(raw: String?): String = buildString {
+        raw.orEmpty().forEach { ch ->
+            when (ch) {
+                in '0'..'9' -> append(ch)
+                '০' -> append('0')
+                '১' -> append('1')
+                '২' -> append('2')
+                '৩' -> append('3')
+                '৪' -> append('4')
+                '৫' -> append('5')
+                '৬' -> append('6')
+                '৭' -> append('7')
+                '৮' -> append('8')
+                '৯' -> append('9')
+            }
+        }
+    }
+
+    fun isReservedMasterCode(rawCode: String?): Boolean =
+        normalizeSchoolId(rawCode.orEmpty()) == SCHOOL_CODE
+
+    fun isReservedMasterEmis(rawEmis: String?): Boolean {
+        val digits = normalizeEmisDigits(rawEmis)
+        return digits.isNotBlank() && digits == MASTER_EMIS_DIGITS
+    }
+
+    fun validateNonMasterIdentity(
+        schoolId: String,
+        displayCode: String,
+        emisCode: String,
+        existingEmisBySchool: Map<String, String> = emptyMap(),
+        authorizedByMasterAdmin: Boolean = false,
+        requireNonEmptyEmis: Boolean = false
+    ): String? {
+        val cleanId = normalizeSchoolId(schoolId)
+        if (isMasterSchool(cleanId) || authorizedByMasterAdmin) return null
+        if (displayCode.isNotBlank() && isReservedMasterCode(displayCode)) {
+            return "মাস্টার স্কুল কোড ($SCHOOL_CODE) সংরক্ষিত — অন্য একটি ইউনিক স্কুল কোড লিখুন।"
+        }
+        val cleanEmisDigits = normalizeEmisDigits(emisCode)
+        if (requireNonEmptyEmis && cleanEmisDigits.isBlank()) {
+            return "সরকারি EMIS কোড নিজে লিখুন (খালি রাখা যাবে না)।"
+        }
+        if (cleanEmisDigits.isNotBlank()) {
+            if (cleanEmisDigits == MASTER_EMIS_DIGITS) {
+                return "মাস্টার স্কুলের EMIS ($EMIS_CODE) অন্য স্কুলে ব্যবহার করা যাবে না।"
+            }
+            if (cleanEmisDigits.length < 6) {
+                return "EMIS কোডটি সঠিক নয় (কমপক্ষে ৬টি ডিজিট লিখুন)।"
+            }
+            val duplicateOwner = existingEmisBySchool.entries.firstOrNull { (otherId, otherEmis) ->
+                normalizeSchoolId(otherId) != cleanId &&
+                    normalizeEmisDigits(otherEmis) == cleanEmisDigits
+            }?.key
+            if (duplicateOwner != null) {
+                return "এই EMIS নম্বরটি ইতোমধ্যে '$duplicateOwner' স্কুলের জন্য ব্যবহৃত হচ্ছে।"
+            }
+        }
+        return null
+    }
 }
 
 object TeacherRoles {
@@ -490,9 +555,14 @@ data class SchoolWorkspace(
     val govtPortalsEditEnabled: Boolean = true,
     val offlineDocScannerEnabled: Boolean = true,
     val classPromotionBulkToolsEnabled: Boolean = true,
+    val schoolStatus: String = SchoolStatusValues.ACTIVE,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    fun normalizedSchoolStatus(): String =
+        if (SchoolDefaults.isMasterSchool(schoolId)) SchoolStatusValues.ACTIVE
+        else SchoolStatusValues.normalize(schoolStatus)
+
     fun moduleControlSettings(): ModuleControlSettings = ModuleControlSettings(
         teacherDataInputEnabled = teacherDataInputEnabled,
         examMarksBatchEntryEnabled = examMarksBatchEntryEnabled,
@@ -526,17 +596,31 @@ data class SchoolWorkspace(
                         TeacherProfile.normalizePhone(it.phoneNumber) == normPhone)
             }
             if (byPhone != null) {
-                return byPhone.role.equals(TeacherRoles.ADMIN, ignoreCase = true)
+                val status = byPhone.normalizedApprovalStatus()
+                val statusAllowed = status != TeacherApprovalStatuses.PENDING &&
+                    status != TeacherApprovalStatuses.REJECTED
+                return statusAllowed && byPhone.role.equals(TeacherRoles.ADMIN, ignoreCase = true)
+            }
+            if (teachers.isNotEmpty()) {
+                return false
             }
         }
         return isDeviceAdmin(deviceId)
     }
 
-    fun effectiveDisplaySchoolCode(): String =
-        displaySchoolCode.trim().ifBlank { SchoolDefaults.SCHOOL_CODE }
+    fun canonicalSchoolId(): String =
+        if (SchoolDefaults.isMasterSchool(schoolId)) SchoolDefaults.SCHOOL_CODE
+        else normalizeSchoolId(schoolId.ifBlank { id })
 
-    fun effectiveEmisCode(): String =
-        emisCode.trim().ifBlank { SchoolDefaults.EMIS_CODE }
+    fun effectiveDisplaySchoolCode(): String = canonicalSchoolId()
+
+    fun effectiveEmisCode(): String {
+        val clean = emisCode.trim()
+        if (SchoolDefaults.isMasterSchool(schoolId)) {
+            return clean.ifBlank { SchoolDefaults.EMIS_CODE }
+        }
+        return if (SchoolDefaults.isReservedMasterEmis(clean)) "" else clean
+    }
 
     fun toTeacherProfileView(activeTeacherName: String): TeacherProfile {
         val classMap = teachers
@@ -596,6 +680,7 @@ data class SchoolWorkspace(
         "govtPortalsEditEnabled" to govtPortalsEditEnabled,
         "offlineDocScannerEnabled" to offlineDocScannerEnabled,
         "classPromotionBulkToolsEnabled" to classPromotionBulkToolsEnabled,
+        "schoolStatus" to normalizedSchoolStatus(),
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
     )

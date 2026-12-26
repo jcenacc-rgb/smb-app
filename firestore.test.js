@@ -82,29 +82,66 @@ test("Shared School ID supports multi-teacher access without login, class attend
   const created = new Date(Date.now() - 10000);
   const schoolRef = adminDb.collection("schools").doc(SCHOOL_ID);
 
-  // Create shared school workspace
+  // Direct unapproved self-creation of non-master school must be blocked
+  const workspacePayload = {
+    schoolId: SCHOOL_ID,
+    schoolName: "Purbo Para Govt. Primary School",
+    emisCode: "91020401",
+    upazilaDistrict: "Sadar, Cumilla",
+    defaultAcademicYear: 2026,
+    lastAutoRolloverYear: 0,
+    teachersPanelVersion: 2,
+    adminDeviceId: ADMIN_DEV,
+    adminName: "Head Teacher Karim",
+    teachers: [{ deviceId: ADMIN_DEV, name: "Head Teacher Karim", phoneNumber: "+8801711000000", passwordHash: "aabbcc", role: "ADMIN", joinedAtMs: 1700000000000 }],
+    examConfigs: [
+      { examId: "exam_1", title: "1st Term Exam", subjects: [] },
+      { examId: "exam_2", title: "2nd Term Exam", subjects: [] },
+      { examId: "exam_3", title: "Final Exam", subjects: [] },
+    ],
+    recentMessages: [],
+    createdAt: created,
+    updatedAt: created,
+  };
+  await assertFails(schoolRef.set(workspacePayload));
+
+  // Approved onboarding via Master Admin 5-min PIN -> atomic batch burn + workspace create
+  const { serverTimestamp } = require("firebase/firestore");
+  const reqRef = adminDb.collection("masterSchoolRequests").doc(`NS_${SCHOOL_ID}`);
   await assertSucceeds(
-    schoolRef.set({
+    reqRef.set({
+      requestId: `NS_${SCHOOL_ID}`,
+      requestType: "NEW_SCHOOL",
       schoolId: SCHOOL_ID,
       schoolName: "Purbo Para Govt. Primary School",
-      emisCode: "91020401",
-      upazilaDistrict: "Sadar, Cumilla",
-      defaultAcademicYear: 2026,
-      lastAutoRolloverYear: 0,
-      teachersPanelVersion: 2,
-      adminDeviceId: ADMIN_DEV,
       adminName: "Head Teacher Karim",
-      teachers: [{ deviceId: ADMIN_DEV, name: "Head Teacher Karim", phoneNumber: "+8801711000000", passwordHash: "aabbcc", role: "ADMIN", joinedAtMs: 1700000000000 }],
-      examConfigs: [
-        { examId: "exam_1", title: "1st Term Exam", subjects: [] },
-        { examId: "exam_2", title: "2nd Term Exam", subjects: [] },
-        { examId: "exam_3", title: "Final Exam", subjects: [] },
-      ],
-      recentMessages: [],
+      adminPhone: "+8801711000000",
+      normalizedDigits: "01711000000",
+      status: "PENDING",
+      oneTimePinHash: "",
+      oneTimePinUsed: false,
       createdAt: created,
       updatedAt: created,
     })
   );
+  await assertSucceeds(
+    reqRef.update({
+      status: "PIN_ISSUED",
+      oneTimePinHash: "f".repeat(64),
+      oneTimePinUsed: false,
+      pinIssuedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  const activateBatch = adminDb.batch();
+  activateBatch.update(reqRef, {
+    status: "ACTIVATED",
+    oneTimePinUsed: true,
+    oneTimePinHash: "",
+    updatedAt: serverTimestamp(),
+  });
+  activateBatch.set(schoolRef, workspacePayload);
+  await assertSucceeds(activateBatch.commit());
 
   // Another teacher joins same school ID with phoneNumber & passwordHash
   await assertSucceeds(
@@ -520,6 +557,135 @@ test("Supports isolated pinAccounts subcollection for Bank-Style Admin-Issued PI
     })
   );
 });
+
+test("Master Control Plane enforces 139783 immutability, 5-min PIN burn/expiry, and soft-archive-before-purge", async () => {
+  const db = testEnv.unauthenticatedContext().firestore();
+  const { serverTimestamp } = require("firebase/firestore");
+  const created = new Date(Date.now() - 10000);
+  const masterRef = db.collection("schools").doc("139783");
+  const masterRegRef = db.collection("masterSchoolRegistry").doc("139783");
+
+  // Master school 139783 can be initialized as ACTIVE, never suspended/archived/deleted
+  await assertSucceeds(
+    masterRef.set({
+      schoolId: "139783",
+      schoolName: "Sreepur Masjid Bari GPS",
+      schoolStatus: "ACTIVE",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(masterRef.update({ schoolStatus: "SUSPENDED", updatedAt: created }));
+  await assertFails(masterRef.update({ schoolStatus: "SOFT_ARCHIVED", updatedAt: created }));
+  await assertFails(masterRef.delete());
+
+  await assertFails(
+    masterRegRef.set({
+      schoolId: "139783",
+      schoolName: "Sreepur Masjid Bari GPS",
+      schoolStatus: "SOFT_ARCHIVED",
+      isMasterSchool: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    masterRegRef.set({
+      schoolId: "139783",
+      schoolName: "Sreepur Masjid Bari GPS",
+      schoolStatus: "ACTIVE",
+      isMasterSchool: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(masterRegRef.delete());
+
+  // Cannot submit onboarding or reset request targeting Master School 139783
+  await assertFails(
+    db.collection("masterSchoolRequests").doc("AR_139783_01711000000").set({
+      requestId: "AR_139783_01711000000",
+      requestType: "ADMIN_PIN_RESET",
+      schoolId: "139783",
+      status: "PENDING",
+      oneTimePinHash: "",
+      oneTimePinUsed: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Demo school soft-archive before purge enforcement
+  const demoId = "777888";
+  const demoReq = db.collection("masterSchoolRequests").doc(`NS_${demoId}`);
+  const demoRef = db.collection("schools").doc(demoId);
+  const demoRegRef = db.collection("masterSchoolRegistry").doc(demoId);
+
+  await assertSucceeds(
+    demoReq.set({
+      requestId: `NS_${demoId}`,
+      requestType: "NEW_SCHOOL",
+      schoolId: demoId,
+      schoolName: "Demo Primary School",
+      status: "PENDING",
+      oneTimePinHash: "",
+      oneTimePinUsed: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    demoReq.update({
+      status: "PIN_ISSUED",
+      oneTimePinHash: "e".repeat(64),
+      oneTimePinUsed: false,
+      pinIssuedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  const demoBatch = db.batch();
+  demoBatch.update(demoReq, {
+    status: "ACTIVATED",
+    oneTimePinUsed: true,
+    oneTimePinHash: "",
+    updatedAt: serverTimestamp(),
+  });
+  demoBatch.set(demoRef, {
+    schoolId: demoId,
+    schoolName: "Demo Primary School",
+    schoolStatus: "ACTIVE",
+    createdAt: created,
+    updatedAt: created,
+  });
+  await assertSucceeds(demoBatch.commit());
+
+  // Reusing burned PIN must fail
+  await assertFails(
+    demoReq.update({
+      status: "ACTIVATED",
+      oneTimePinUsed: true,
+      oneTimePinHash: "",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Deleting ACTIVE demo school directly must fail
+  await assertFails(demoRef.delete());
+
+  // Soft-archive demo school first, then purge succeeds
+  await assertSucceeds(
+    demoRegRef.set({
+      schoolId: demoId,
+      schoolName: "Demo Primary School",
+      schoolStatus: "SOFT_ARCHIVED",
+      isMasterSchool: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(demoRef.delete());
+});
+
 
 
 

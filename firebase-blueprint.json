@@ -25,10 +25,66 @@
         "minRequiredAppVersion": { "type": "string" },
         "updatedByRole": { "type": "string" },
         "stipendAttendanceThresholdPct": { "type": "integer" },
+        "schoolStatus": { "type": "string" },
         "createdAt": { "type": "string" },
         "updatedAt": { "type": "string" }
       },
       "required": ["schoolId", "schoolName", "defaultAcademicYear", "adminDeviceId", "adminName", "createdAt", "updatedAt"]
+    },
+    "MasterSchoolRequest": {
+      "description": "Control-plane onboarding and admin PIN reset request gated by Master Admin 5-minute single-use PIN",
+      "properties": {
+        "requestId": { "type": "string" },
+        "requestType": { "type": "string" },
+        "schoolId": { "type": "string" },
+        "schoolName": { "type": "string" },
+        "emisCode": { "type": "string" },
+        "upazilaDistrict": { "type": "string" },
+        "adminName": { "type": "string" },
+        "adminPhone": { "type": "string" },
+        "normalizedDigits": { "type": "string" },
+        "status": { "type": "string" },
+        "oneTimePinHash": { "type": "string" },
+        "oneTimePinUsed": { "type": "boolean" },
+        "pinIssuedAt": { "type": "string" },
+        "pinExpiresAtMs": { "type": "integer" },
+        "issuedByName": { "type": "string" },
+        "requestedAt": { "type": "string" },
+        "lastRequestedAtMs": { "type": "integer" },
+        "resetCount24h": { "type": "integer" },
+        "windowStartMs": { "type": "integer" },
+        "appVersion": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["requestId", "requestType", "schoolId", "status", "oneTimePinUsed", "createdAt", "updatedAt"]
+    },
+    "ManagedSchoolRegistry": {
+      "description": "Control-plane metadata registry for managed schools (no student/academic data)",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "displaySchoolCode": { "type": "string" },
+        "schoolName": { "type": "string" },
+        "emisCode": { "type": "string" },
+        "upazilaDistrict": { "type": "string" },
+        "adminName": { "type": "string" },
+        "adminPhone": { "type": "string" },
+        "schoolStatus": { "type": "string" },
+        "isMasterSchool": { "type": "boolean" },
+        "archivedAtMs": { "type": "integer" },
+        "statusUpdatedBy": { "type": "string" },
+        "appVersion": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["schoolId", "schoolName", "schoolStatus", "createdAt", "updatedAt"]
+    },
+    "ServerClockProbe": {
+      "description": "Server timestamp probe for verifying 5-minute activation/reset PIN windows",
+      "properties": {
+        "ts": { "type": "string" }
+      },
+      "required": ["ts"]
     },
     "StudentRecord": {
       "description": "Student register entry with fixed core, yearly, photo, dynamic subject/category maps, 3-exam marksheet results, and per-field comments",
@@ -250,6 +306,18 @@
     }
   },
   "firestore": {
+    "masterSchoolRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/MasterSchoolRequest" },
+      "description": "Control-plane queue for new school requests and school admin PIN reset requests"
+    },
+    "masterSchoolRegistry/{schoolId}": {
+      "schema": { "$ref": "#/entities/ManagedSchoolRegistry" },
+      "description": "Control-plane school directory and status management without academic data"
+    },
+    "serverClockProbes/{probeId}": {
+      "schema": { "$ref": "#/entities/ServerClockProbe" },
+      "description": "Server timestamp probes for validating 5-minute PIN windows"
+    },
     "schools/{schoolId}": {
       "schema": { "$ref": "#/entities/SchoolWorkspace" },
       "description": "Shared school workspaces accessible by unique schoolId without password/auth"

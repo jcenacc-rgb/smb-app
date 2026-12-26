@@ -49,7 +49,6 @@ data class TeacherProfile(
         "schoolName" to schoolName.trim().take(150),
         "emisCode" to emisCode.trim().take(30),
         "upazilaDistrict" to upazilaDistrict.trim().take(100),
-        "schoolRoomId" to schoolRoomId.trim().uppercase().take(40),
         "defaultAcademicYear" to defaultAcademicYear.coerceIn(2020L, 2050L),
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
@@ -63,7 +62,6 @@ data class TeacherProfile(
         "schoolName" to schoolName.trim().take(150),
         "emisCode" to emisCode.trim().take(30),
         "upazilaDistrict" to upazilaDistrict.trim().take(100),
-        "schoolRoomId" to schoolRoomId.trim().uppercase().take(40),
         "defaultAcademicYear" to defaultAcademicYear.coerceIn(2020L, 2050L),
         "updatedAt" to FieldValue.serverTimestamp()
     )

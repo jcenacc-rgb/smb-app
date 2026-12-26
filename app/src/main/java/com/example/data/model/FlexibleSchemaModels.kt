@@ -359,7 +359,8 @@ object NoticeBoardFilterHelper {
     fun isVisibleForTeacherOrAdmin(
         notice: ParentNotice,
         nowMs: Long = System.currentTimeMillis()
-    ): Boolean = isActiveFreshNotice(notice, nowMs)
+    ): Boolean = isActiveFreshNotice(notice, nowMs) &&
+        notice.channel.trim().equals("IN_APP", ignoreCase = true)
 
     fun isVisibleForGuardian(
         notice: ParentNotice,
@@ -517,7 +518,6 @@ data class SchoolChatMessage(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun toCreateMap(): Map<String, Any> = mapOf(
-        "roomId" to roomId.take(40),
         "senderUid" to senderUid.take(128),
         "senderName" to senderName.trim().ifBlank { "Teacher" }.take(100),
         "tag" to tag.trim().take(40),
@@ -530,7 +530,6 @@ data class SchoolChatMessage(
 
     fun toCreateMapForSchool(targetSchoolId: String): Map<String, Any> = mapOf(
         "schoolId" to targetSchoolId.take(32),
-        "roomId" to targetSchoolId.take(40),
         "senderUid" to senderUid.take(128),
         "senderName" to senderName.trim().ifBlank { "Teacher" }.take(100),
         "tag" to tag.trim().take(40),

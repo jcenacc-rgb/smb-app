@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="exports" path="exports/" />
+    <cache-path name="camera_photos" path="camera_photos/" />
+    <cache-path name="ocr_scans" path="ocr_scans/" />
+    <files-path name="local_school_files" path="local_school_files/" />
 </paths>

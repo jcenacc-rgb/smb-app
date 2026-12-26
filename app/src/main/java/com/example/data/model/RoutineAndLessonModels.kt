@@ -484,6 +484,7 @@ object NotificationCategories {
     const val NOTICE = "NOTICE"
     const val STUDENT_UPDATE = "STUDENT_UPDATE"
     const val SECURITY_ALERT = "SECURITY_ALERT"
+    const val MASTER_CONTROL = "MASTER_CONTROL"
 }
 
 @Immutable
@@ -520,10 +521,24 @@ data class SmartNotificationItem(
         return phoneOk && studentOk
     }
 
-    fun matchesTeacherOrAdmin(isAdmin: Boolean): Boolean = when (recipientRole) {
-        NotificationRecipientRoles.ADMIN -> isAdmin
-        NotificationRecipientRoles.TEACHER, NotificationRecipientRoles.ALL -> true
-        else -> false
+    fun matchesTeacherOrAdmin(
+        isAdmin: Boolean,
+        isMasterSchool: Boolean = true,
+        activeSchoolId: String = ""
+    ): Boolean {
+        if (activeSchoolId.isNotBlank() && schoolId.isNotBlank() &&
+            normalizeSchoolId(schoolId) != normalizeSchoolId(activeSchoolId)
+        ) {
+            return false
+        }
+        if (category == NotificationCategories.MASTER_CONTROL && !isMasterSchool) {
+            return false
+        }
+        return when (recipientRole) {
+            NotificationRecipientRoles.ADMIN -> isAdmin
+            NotificationRecipientRoles.TEACHER, NotificationRecipientRoles.ALL -> true
+            else -> false
+        }
     }
 
     fun toCreateMap(targetSchoolId: String): Map<String, Any> {

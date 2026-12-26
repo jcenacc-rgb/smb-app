@@ -1,6 +1,7 @@
 package com.example.data.model
 
 import androidx.compose.runtime.Immutable
+import com.example.export.ExcelBackupManager
 import kotlin.math.roundToInt
 import org.json.JSONObject
 
@@ -901,9 +902,11 @@ object GovtPortalHelper {
         minExamPct: Int = 70,
         minAttendancePct: Int = 75
     ): List<List<String>> {
-        val schoolName = workspace?.schoolName?.ifBlank { SchoolDefaults.SCHOOL_NAME_EN } ?: SchoolDefaults.SCHOOL_NAME_EN
-        val schoolCode = workspace?.effectiveDisplaySchoolCode() ?: SchoolDefaults.SCHOOL_CODE
-        val emisCode = workspace?.effectiveEmisCode() ?: SchoolDefaults.EMIS_CODE
+        val schoolName = workspace?.schoolName?.ifBlank {
+            if (SchoolDefaults.isMasterSchool(workspace.schoolId)) SchoolDefaults.SCHOOL_NAME_EN else workspace.schoolId
+        }.orEmpty()
+        val schoolCode = workspace?.effectiveDisplaySchoolCode().orEmpty()
+        val emisCode = workspace?.effectiveEmisCode().orEmpty()
 
         if (portal == GovtPortalType.PRIMARY_SCHOLARSHIP) {
             val evaluations = students.map { s ->
@@ -1110,7 +1113,35 @@ object GovtPortalHelper {
         return sb.toString().toByteArray(Charsets.UTF_8)
     }
 
-    /* XLSX builder removed in Guardian read-only companion app */
+    fun buildPortalXlsxBytes(
+        students: List<StudentRecord>,
+        portal: GovtPortalType,
+        year: Int,
+        workspace: SchoolWorkspace?,
+        existingCustomFields: List<CustomFieldDef>,
+        examConfigs: List<ExamTermConfig> = ExamDefaults.defaultThreeExams(),
+        attendanceLogs: List<AttendanceLog> = emptyList(),
+        minExamPct: Int = 70,
+        minAttendancePct: Int = 75
+    ): ByteArray {
+        val rows = buildPortalTableRows(
+            students = students,
+            portal = portal,
+            year = year,
+            workspace = workspace,
+            existingCustomFields = existingCustomFields,
+            examConfigs = examConfigs,
+            attendanceLogs = attendanceLogs,
+            minExamPct = minExamPct,
+            minAttendancePct = minAttendancePct
+        )
+        val sheetName = when (portal) {
+            GovtPortalType.STIPEND -> "Stipend_$year"
+            GovtPortalType.CUB_SCOUT -> "CubScout_$year"
+            GovtPortalType.PRIMARY_SCHOLARSHIP -> "Scholarship_$year"
+        }
+        return ExcelBackupManager.buildSingleSheetXlsxBytes(sheetName, rows)
+    }
 
     fun buildScholarshipClipboardTable(
         students: List<StudentRecord>,
@@ -1387,8 +1418,8 @@ object GovtPortalHelper {
         val mNid = cleanDigits(resolved["cf_govt_mother_nid"].orEmpty()).ifBlank { resolved["cf_govt_mother_nid"].orEmpty() }
         val phoneRaw = resolved["cf_govt_mfs_number"].orEmpty().ifBlank { student.guardianPhone }
         val phone = normalizeBdPhone11(phoneRaw).ifBlank { phoneRaw }
-        val schoolCode = workspace?.effectiveDisplaySchoolCode() ?: SchoolDefaults.SCHOOL_CODE
-        val emisCode = workspace?.effectiveEmisCode() ?: SchoolDefaults.EMIS_CODE
+        val schoolCode = workspace?.effectiveDisplaySchoolCode().orEmpty()
+        val emisCode = workspace?.effectiveEmisCode().orEmpty()
         val scholarshipEval = evaluateScholarshipCandidate(
             student = student,
             attendanceLogs = attendanceLogs,

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "শ্রীপুর মসজিদ বাড়ি সরকারি প্রাথমিক বিদ্যালয় (অভিভাবক)"
+rootProject.name = "My School"
 
 include(":app")

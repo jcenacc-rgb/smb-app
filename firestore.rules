@@ -65,6 +65,7 @@ service cloud.firestore {
              (!('minRequiredAppVersion' in d) || (d.minRequiredAppVersion is string && d.minRequiredAppVersion.size() <= 40)) &&
              (!('updatedByRole' in d) || (d.updatedByRole is string && d.updatedByRole.size() <= 30)) &&
              (!('stipendAttendanceThresholdPct' in d) || isIntOrFloat(d.stipendAttendanceThresholdPct)) &&
+             (!('schoolStatus' in d) || d.schoolStatus in ['ACTIVE', 'DEMO', 'pending_approval', 'PENDING_APPROVAL', 'SUSPENDED', 'SOFT_ARCHIVED', 'PURGED']) &&
              isValidOptionalTimestamp(d, 'createdAt') &&
              isValidOptionalTimestamp(d, 'updatedAt');
     }
@@ -108,6 +109,9 @@ service cloud.firestore {
              (!('deletedAtMs' in d) || isIntOrFloat(d.deletedAtMs)) &&
              (!('deletedBy' in d) || (d.deletedBy is string && d.deletedBy.size() <= 120)) &&
              (!('sectorNotes' in d) || (d.sectorNotes is map && d.sectorNotes.size() <= 200)) &&
+             (!('guidanceText' in d) || (d.guidanceText is string && d.guidanceText.size() <= 2500)) &&
+             (!('guidanceSource' in d) || (d.guidanceSource is string && d.guidanceSource in ['', 'AUTO', 'EDITED', 'CUSTOM'])) &&
+             (!('guidanceUpdatedAtMs' in d) || isIntOrFloat(d.guidanceUpdatedAtMs)) &&
              (!('lastUpdatedByName' in d) || (d.lastUpdatedByName is string && d.lastUpdatedByName.size() <= 120)) &&
              isValidOptionalTimestamp(d, 'createdAt') &&
              isValidOptionalTimestamp(d, 'updatedAt');
@@ -378,23 +382,207 @@ service cloud.firestore {
              isValidOptionalTimestamp(d, 'updatedAt');
     }
 
-    match /schools/{schoolId} {
-      // Teachers & web client must enter the exact School ID; global listing of all schools is blocked
-      allow get: if isValidSchoolCode(schoolId);
-      allow list: if false;
+    function isValidDailyDiary(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             d.scope in ['CLASS', 'STUDENT'] &&
+             (!('academicYear' in d) || isIntOrFloat(d.academicYear) || (d.academicYear is string && d.academicYear.size() <= 10)) &&
+             (!('className' in d) || (d.className is string && d.className.size() <= 50)) &&
+             (!('section' in d) || (d.section is string && d.section.size() <= 30)) &&
+             (!('subject' in d) || (d.subject is string && d.subject.size() <= 100)) &&
+             (!('date' in d) || (d.date is string && d.date.size() <= 20)) &&
+             d.title is string && d.title.size() >= 1 && d.title.size() <= 200 &&
+             d.body is string && d.body.size() >= 1 && d.body.size() <= 3000 &&
+             (!('targetStudentIds' in d) || (d.targetStudentIds is list && d.targetStudentIds.size() <= 300)) &&
+             (d.scope == 'CLASS' || ('targetStudentIds' in d && d.targetStudentIds.size() >= 1)) &&
+             (!('postedBy' in d) || (d.postedBy is string && d.postedBy.size() <= 120)) &&
+             (!('postedByUid' in d) || (d.postedByUid is string && d.postedByUid.size() <= 128)) &&
+             (!('postedByRole' in d) || (d.postedByRole is string && d.postedByRole in ['ADMIN', 'TEACHER', 'USER'])) &&
+             (!('postedByPhone' in d) || (d.postedByPhone is string && d.postedByPhone.size() <= 30)) &&
+             (!('postedByDeviceId' in d) || (d.postedByDeviceId is string && d.postedByDeviceId.size() <= 128)) &&
+             (!('seenByStudentIds' in d) || (d.seenByStudentIds is map && d.seenByStudentIds.size() <= 1000)) &&
+             (!('createdAtMs' in d) || isIntOrFloat(d.createdAtMs)) &&
+             (!('updatedAtMs' in d) || isIntOrFloat(d.updatedAtMs)) &&
+             (!('appVersion' in d) || (d.appVersion is string && d.appVersion.size() <= 40)) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
 
+    function isValidMasterSchoolRequest(d) {
+      return d.requestId is string && d.requestId.size() >= 3 && d.requestId.size() <= 80 &&
+             d.requestType in ['NEW_SCHOOL', 'ADMIN_PIN_RESET'] &&
+             isValidSchoolCode(d.schoolId) &&
+             d.schoolId != '139783' &&
+             (!('schoolName' in d) || (d.schoolName is string && d.schoolName.size() <= 150)) &&
+             (!('emisCode' in d) || (d.emisCode is string && d.emisCode.size() <= 40)) &&
+             (!('upazilaDistrict' in d) || (d.upazilaDistrict is string && d.upazilaDistrict.size() <= 120)) &&
+             (!('adminName' in d) || (d.adminName is string && d.adminName.size() <= 120)) &&
+             (!('adminPhone' in d) || (d.adminPhone is string && d.adminPhone.size() <= 30)) &&
+             (!('normalizedDigits' in d) || (d.normalizedDigits is string && d.normalizedDigits.size() <= 24)) &&
+             d.status in ['PENDING', 'pending_approval', 'PIN_ISSUED', 'ACTIVATED', 'active', 'REJECTED', 'rejected'] &&
+             (!('oneTimePinHash' in d) || (d.oneTimePinHash is string && d.oneTimePinHash.size() <= 128)) &&
+             d.oneTimePinUsed is bool &&
+             isValidOptionalTimestamp(d, 'pinIssuedAt') &&
+             (!('pinExpiresAtMs' in d) || isIntOrFloat(d.pinExpiresAtMs)) &&
+             (!('issuedByName' in d) || (d.issuedByName is string && d.issuedByName.size() <= 120)) &&
+             isValidOptionalTimestamp(d, 'requestedAt') &&
+             (!('lastRequestedAtMs' in d) || isIntOrFloat(d.lastRequestedAtMs)) &&
+             (!('resetCount24h' in d) || isIntOrFloat(d.resetCount24h)) &&
+             (!('windowStartMs' in d) || isIntOrFloat(d.windowStartMs)) &&
+             (!('appVersion' in d) || (d.appVersion is string && d.appVersion.size() <= 40)) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function isValidManagedSchoolRegistry(d, schoolId) {
+      return matchesPathSchoolId(d, schoolId) &&
+             (!('displaySchoolCode' in d) || (d.displaySchoolCode is string && d.displaySchoolCode.size() <= 40)) &&
+             d.schoolName is string && d.schoolName.size() >= 1 && d.schoolName.size() <= 150 &&
+             (!('emisCode' in d) || (d.emisCode is string && d.emisCode.size() <= 40)) &&
+             (!('upazilaDistrict' in d) || (d.upazilaDistrict is string && d.upazilaDistrict.size() <= 120)) &&
+             (!('adminName' in d) || (d.adminName is string && d.adminName.size() <= 120)) &&
+             (!('adminPhone' in d) || (d.adminPhone is string && d.adminPhone.size() <= 30)) &&
+             d.schoolStatus in ['ACTIVE', 'DEMO', 'pending_approval', 'PENDING_APPROVAL', 'SUSPENDED', 'SOFT_ARCHIVED', 'PURGED'] &&
+             (!('isMasterSchool' in d) || d.isMasterSchool is bool) &&
+             (!('archivedAtMs' in d) || isIntOrFloat(d.archivedAtMs)) &&
+             (!('statusUpdatedBy' in d) || (d.statusUpdatedBy is string && d.statusUpdatedBy.size() <= 120)) &&
+             (!('appVersion' in d) || (d.appVersion is string && d.appVersion.size() <= 40)) &&
+             isValidOptionalTimestamp(d, 'createdAt') &&
+             isValidOptionalTimestamp(d, 'updatedAt');
+    }
+
+    function hasActivatedNewSchoolRequest(schoolId) {
+      let reqId = 'NS_' + schoolId;
+      let reqPath = /databases/$(database)/documents/masterSchoolRequests/$(reqId);
+      return existsAfter(reqPath) &&
+             getAfter(reqPath).data.schoolId == schoolId &&
+             getAfter(reqPath).data.requestType == 'NEW_SCHOOL' &&
+             getAfter(reqPath).data.status in ['ACTIVATED', 'active'] &&
+             getAfter(reqPath).data.oneTimePinUsed == true;
+    }
+
+    function isSchoolPurgeAllowed(schoolId) {
+      let regPath = /databases/$(database)/documents/masterSchoolRegistry/$(schoolId);
+      return schoolId != '139783' &&
+             exists(regPath) &&
+             get(regPath).data.schoolStatus in ['SOFT_ARCHIVED', 'PURGED'];
+    }
+
+    // ─────────────────────────── MASTER CONTROL PLANE (STRICTLY NO ACADEMIC DATA) ───────────────────────────
+
+    match /masterSchoolRequests/{requestId} {
+      allow get, list: if isValidId(requestId);
+
+      allow create: if isValidId(requestId) &&
+                       isValidMasterSchoolRequest(request.resource.data) &&
+                       request.resource.data.requestId == requestId &&
+                       request.resource.data.status in ['PENDING', 'pending_approval'] &&
+                       request.resource.data.oneTimePinUsed == false &&
+                       (!('oneTimePinHash' in request.resource.data) || request.resource.data.oneTimePinHash == '') &&
+                       (
+                         (request.resource.data.requestType == 'NEW_SCHOOL' &&
+                          requestId == ('NS_' + request.resource.data.schoolId) &&
+                          !exists(/databases/$(database)/documents/schools/$(request.resource.data.schoolId))) ||
+                         (request.resource.data.requestType == 'ADMIN_PIN_RESET' &&
+                          exists(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)) &&
+                          (!('resetCount24h' in request.resource.data) || request.resource.data.resetCount24h <= 5))
+                       );
+
+      allow update: if isValidId(requestId) &&
+                       isValidMasterSchoolRequest(request.resource.data) &&
+                       request.resource.data.requestId == resource.data.requestId &&
+                       request.resource.data.schoolId == resource.data.schoolId &&
+                       request.resource.data.requestType == resource.data.requestType &&
+                       (
+                         // Master Admin issues 5-minute single-use PIN (server time enforced)
+                         (resource.data.status in ['PENDING', 'pending_approval', 'PIN_ISSUED', 'REJECTED', 'rejected'] &&
+                          request.resource.data.status == 'PIN_ISSUED' &&
+                          request.resource.data.oneTimePinUsed == false &&
+                          request.resource.data.oneTimePinHash is string &&
+                          request.resource.data.oneTimePinHash.size() >= 32 &&
+                          request.resource.data.pinIssuedAt == request.time) ||
+                         // Master Admin directly approves pending new school request (pending_approval -> active)
+                         (resource.data.status in ['PENDING', 'pending_approval', 'PIN_ISSUED'] &&
+                          resource.data.requestType == 'NEW_SCHOOL' &&
+                          request.resource.data.status in ['active', 'ACTIVATED'] &&
+                          request.resource.data.oneTimePinUsed == true &&
+                          (!('oneTimePinHash' in request.resource.data) || request.resource.data.oneTimePinHash == '')) ||
+                         // Master Admin rejects request (pending_approval -> rejected)
+                         (resource.data.status in ['PENDING', 'pending_approval', 'PIN_ISSUED'] &&
+                          request.resource.data.status in ['REJECTED', 'rejected'] &&
+                          request.resource.data.oneTimePinUsed == false &&
+                          (!('oneTimePinHash' in request.resource.data) || request.resource.data.oneTimePinHash == '')) ||
+                         // Requester resends new/expired request (with cooldown/rate cap for Admin PIN Reset)
+                         (request.resource.data.status in ['PENDING', 'pending_approval'] &&
+                          request.resource.data.oneTimePinUsed == false &&
+                          (!('oneTimePinHash' in request.resource.data) || request.resource.data.oneTimePinHash == '') &&
+                          (
+                            (request.resource.data.requestType == 'NEW_SCHOOL' &&
+                             !(resource.data.status in ['ACTIVATED', 'active'])) ||
+                            (request.resource.data.requestType == 'ADMIN_PIN_RESET' &&
+                             (!('resetCount24h' in request.resource.data) || request.resource.data.resetCount24h <= 5) &&
+                             (
+                               resource.data.status in ['ACTIVATED', 'active', 'REJECTED', 'rejected'] ||
+                               (resource.data.status == 'PIN_ISSUED' && resource.data.pinIssuedAt is timestamp && request.time > resource.data.pinIssuedAt + duration.value(5, 'm')) ||
+                               (resource.data.updatedAt is timestamp && request.time >= resource.data.updatedAt + duration.value(2, 'm'))
+                             ))
+                          )) ||
+                         // Requester consumes 5-min PIN before expiry and burns it immediately
+                         (resource.data.status == 'PIN_ISSUED' &&
+                          resource.data.oneTimePinUsed == false &&
+                          resource.data.oneTimePinHash is string &&
+                          resource.data.oneTimePinHash.size() >= 32 &&
+                          resource.data.pinIssuedAt is timestamp &&
+                          request.time <= resource.data.pinIssuedAt + duration.value(5, 'm') &&
+                          request.resource.data.status in ['ACTIVATED', 'active'] &&
+                          request.resource.data.oneTimePinUsed == true &&
+                          request.resource.data.oneTimePinHash == '')
+                       );
+
+      allow delete: if isValidId(requestId) && resource.data.schoolId != '139783';
+    }
+
+    match /masterSchoolRegistry/{schoolId} {
+      allow get, list: if isValidSchoolCode(schoolId);
+
+      allow create, update: if isValidSchoolCode(schoolId) &&
+                               isValidManagedSchoolRegistry(request.resource.data, schoolId) &&
+                               (schoolId != '139783' || (
+                                 request.resource.data.schoolStatus == 'ACTIVE' &&
+                                 (!('isMasterSchool' in request.resource.data) || request.resource.data.isMasterSchool == true)
+                               ));
+
+      allow delete: if isSchoolPurgeAllowed(schoolId);
+    }
+
+    match /serverClockProbes/{probeId} {
+      allow get: if isValidId(probeId);
+      allow list: if false;
+      allow create, update: if isValidId(probeId) &&
+                               request.resource.data.keys().hasOnly(['ts']) &&
+                               request.resource.data.ts == request.time;
+      allow delete: if isValidId(probeId);
+    }
+
+    match /schools/{schoolId} {
+      // Shallow root metadata read only (no subcollection academic data exposed)
+      allow get, list: if isValidSchoolCode(schoolId);
+
+      // Direct self-creation of new schools is blocked; non-master schools require an activated Master Admin 5-min PIN request
       allow create: if isValidSchoolCode(schoolId) &&
                        request.resource.data.schoolId is string &&
                        request.resource.data.schoolId == schoolId &&
                        request.resource.data.schoolName is string &&
                        request.resource.data.schoolName.size() >= 1 &&
-                       isValidSchoolWorkspace(request.resource.data, schoolId);
+                       isValidSchoolWorkspace(request.resource.data, schoolId) &&
+                       (schoolId == '139783' || hasActivatedNewSchoolRequest(schoolId));
 
       allow update: if isValidSchoolCode(schoolId) &&
                        (!('schoolId' in resource.data) || !('schoolId' in request.resource.data) || request.resource.data.schoolId == resource.data.schoolId) &&
-                       isValidSchoolWorkspace(request.resource.data, schoolId);
+                       isValidSchoolWorkspace(request.resource.data, schoolId) &&
+                       (schoolId != '139783' || !('schoolStatus' in request.resource.data) || request.resource.data.schoolStatus == 'ACTIVE');
 
-      allow delete: if false;
+      // Master school (139783) is IMMUTABLE/UNDELETEABLE; non-master demo schools require SOFT_ARCHIVED registry state first
+      allow delete: if isSchoolPurgeAllowed(schoolId);
 
       match /students/{studentId} {
         allow get, list: if isValidSchoolCode(schoolId);
@@ -481,7 +669,7 @@ service cloud.firestore {
         allow create, update: if isValidSchoolCode(schoolId) && isValidId(markDocId) &&
                                  isValidStudentMarkRecord(request.resource.data, schoolId);
 
-        allow delete: if false;
+        allow delete: if isSchoolPurgeAllowed(schoolId) && isValidId(markDocId);
       }
 
       match /auditLogs/{logId} {
@@ -490,7 +678,7 @@ service cloud.firestore {
         allow create, update: if isValidSchoolCode(schoolId) && isValidId(logId) &&
                                  isValidAuditLog(request.resource.data, schoolId);
 
-        allow delete: if false;
+        allow delete: if isSchoolPurgeAllowed(schoolId) && isValidId(logId);
       }
 
       match /systemSnapshots/{snapshotId} {
@@ -499,7 +687,7 @@ service cloud.firestore {
         allow create, update: if isValidSchoolCode(schoolId) && isValidId(snapshotId) &&
                                  isValidSystemSnapshot(request.resource.data, schoolId);
 
-        allow delete: if false;
+        allow delete: if isSchoolPurgeAllowed(schoolId) && isValidId(snapshotId);
       }
 
       match /guardianAccounts/{guardianId} {
@@ -578,6 +766,15 @@ service cloud.firestore {
                                  isValidSchoolLifePhoto(request.resource.data, schoolId);
 
         allow delete: if isValidSchoolCode(schoolId) && isValidId(photoId);
+      }
+
+      match /dailyDiaries/{diaryId} {
+        allow get, list: if isValidSchoolCode(schoolId);
+
+        allow create, update: if isValidSchoolCode(schoolId) && isValidId(diaryId) &&
+                                 isValidDailyDiary(request.resource.data, schoolId);
+
+        allow delete: if isValidSchoolCode(schoolId) && isValidId(diaryId);
       }
     }
 

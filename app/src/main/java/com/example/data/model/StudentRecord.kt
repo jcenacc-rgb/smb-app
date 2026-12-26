@@ -43,6 +43,25 @@ object ScholarshipAwardStatuses {
     const val GENERAL = "GENERAL"
 }
 
+object GuidanceSources {
+    const val NONE = ""
+    const val AUTO = "AUTO"
+    const val EDITED = "EDITED"
+    const val CUSTOM = "CUSTOM"
+
+    fun normalize(raw: String?): String = when (raw?.trim()?.uppercase()) {
+        AUTO -> AUTO
+        EDITED -> EDITED
+        CUSTOM -> CUSTOM
+        else -> NONE
+    }
+
+    fun isProtectedFromAutoRefresh(raw: String?): Boolean {
+        val norm = normalize(raw)
+        return norm == EDITED || norm == CUSTOM
+    }
+}
+
 object MessagingPlatforms {
     const val WHATSAPP = "WHATSAPP"
     const val IMO = "IMO"
@@ -123,6 +142,11 @@ data class StudentRecord(
     // 4. PER-FIELD COMMENTS & DETAILS (Available on every fixed, yearly, subject, and custom field)
     val sectorNotes: Map<String, String> = emptyMap(),
 
+    // 5. TEACHER-CONTROLLED STUDENT GUIDANCE ("AUTO" | "EDITED" | "CUSTOM")
+    val guidanceText: String = "",
+    val guidanceSource: String = GuidanceSources.NONE,
+    val guidanceUpdatedAtMs: Long = 0L,
+
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -169,6 +193,22 @@ data class StudentRecord(
 
     fun withOverviewComment(comment: String): StudentRecord =
         withNoteForKey(OVERVIEW_COMMENT_KEY, comment)
+
+    fun normalizedGuidanceSource(): String = GuidanceSources.normalize(guidanceSource)
+
+    fun withGuidance(
+        text: String,
+        source: String,
+        updatedAtMs: Long = System.currentTimeMillis()
+    ): StudentRecord {
+        val cleanText = text.trim().take(2500)
+        val cleanSource = if (cleanText.isBlank()) GuidanceSources.NONE else GuidanceSources.normalize(source)
+        return copy(
+            guidanceText = cleanText,
+            guidanceSource = cleanSource,
+            guidanceUpdatedAtMs = if (cleanText.isBlank()) 0L else updatedAtMs.coerceAtLeast(0L)
+        )
+    }
 
     fun withNoteForKey(key: String, note: String): StudentRecord {
         val next = sectorNotes.toMutableMap()
@@ -743,6 +783,11 @@ data class StudentRecord(
             if (deletedBy.isNotBlank()) put("deletedBy", deletedBy.trim().take(100))
             put("sectorNotes", cleanNotes)
             put("overviewComment", overviewComment().take(300))
+            val cleanGuidance = guidanceText.trim().take(2500)
+            val cleanGuidanceSrc = if (cleanGuidance.isBlank()) GuidanceSources.NONE else GuidanceSources.normalize(guidanceSource)
+            put("guidanceText", cleanGuidance)
+            put("guidanceSource", cleanGuidanceSrc)
+            if (guidanceUpdatedAtMs > 0L) put("guidanceUpdatedAtMs", guidanceUpdatedAtMs)
             put("lastUpdatedByName", lastUpdatedByName.trim().take(100))
             put("appVersion", WriteVersionGuard.APP_WRITE_VERSION)
             put("updatedByRole", WriteVersionGuard.UPDATED_BY_ROLE_ADMIN)
